@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#1e3a8a">
     <title>GMAO pro A2CIM - Tableau de bord</title>
 
-    <link rel="stylesheet" href="style.css?v=52">
+    <link rel="stylesheet" href="style.css?v=53">
     <link rel="manifest" href="manifest.json">
 
-    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=ln_0p6E6YpnLAdeC7c8zkh-wMBMkyPH0hGvTk0V9iJEx6ajsurYJcNNnS2DV1oatDBOKWDNXgVgIv-Q1mLVrMDt9DK2L_6Fq5fSRiLm-MyDWDN5f_HEljv2QNT28zb4Ob4PWTF2n3dCLIE0NsIh8uCztb7ZscGBo3KACSYik6WEso9sdal2SCxVQWcaKwfhnQufJm96KSlMbwbDMW29v7_UsI6vk1-URlIlAbELKoPPzRDZQVn-v54IIXjiqsNcoi_EGV4ulxTbYLEIqTnfFrne15KrC8VGsg8rMqNPv-4t4o6K6dn1Z1MD97z20HdA5" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pCbFltUmlabVUwTkRCaE9UZG1NakF5TURBd05qWXhOV1EyT1dFNE5EWTRNakF6Wm1Jd01qQTBPVGt3TkRnMk5XSVNDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1Mi5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
+    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=K_hGp_gqtgH_uTW9UiO8cTuhhOfnfRSFwicqqMCR67Sew2v2ThWZqtgiUCV_P2aMStc0jHnSsG7HZwQXJ2XyRAfFS2gNuJFwDzJExasFdrs1u8R0HCX7Vh4aTU6Meypi-lQzAplnzTDO2QHgJei35ny_B_vCeXiUFXuzXqFohZtyrvzvIxkHdZVgs7ITZ9U8TUhg16QiJ9iCBv_hI7XEOlXH_8sx-kGD-6g7F0bBNpJkQsFyqe6QXr3OxwWi5yg9A1LbkOF2ciS1q4JrDhXRXBzZ7-WVwVhiOLPYaeWT4bsiXtV7UQQ4xpJFS0cJR8n-" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pBNFlqUTFPREF5Wm1FME5HSmxNamMyTURBd05qWXhOV1JoTm1abVl6WmpOekEwWVRRMU5qVTJPRE13WXpZeU1UQVNDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1My5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Allura&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'></script>
@@ -135,7 +135,7 @@
         <main class="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8 custom-scroll relative w-full h-full bg-slate-50/50">
 
             <div id="view-dashboard" class="app-view">
-                <header class="mb-8"><h2 class="text-2xl font-bold text-slate-800">Aperçu du Parc</h2><p class="text-slate-500 text-sm mt-1">Centre de contrôle. Cliquez sur un client pour gérer les interventions et éditer les fiches.</p></header>
+                <header class="mb-8"><h2 id="dashTitle" class="text-2xl font-bold text-slate-800">Aperçu du Parc</h2><p id="dashSub" class="text-slate-500 text-sm mt-1">Centre de contrôle. Cliquez sur un client pour gérer les interventions et éditer les fiches.</p></header>
 
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
                     <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center"><div class="flex items-center justify-between mb-2"><h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Planifiées</h3><div class="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600"><i class="fa-solid fa-calendar-day"></i></div></div><p id="kpi-total" class="text-3xl font-bold text-slate-800">0</p></div>
@@ -439,6 +439,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <script type="module" src="app.js?v=52"></script>
+    <script type="module" src="app.js?v=53"></script>
 </body>
 </html>

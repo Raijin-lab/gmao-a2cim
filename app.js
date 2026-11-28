@@ -95,30 +95,58 @@ refreshInstallUI();
 // AUTHENTIFICATION & RÔLE
 // ---------------------------------------------------------------------
 const currentUser = await authReady;
+let userRole = "tech";
 let isAdmin = false;
+let isClient = false;
+let isStaff = true;
 let myTech = "";   // prénom du technicien connecté (champ facultatif « nom » du profil users)
+let myClientName = "";   // nom exact du client (champ « nom_client » si role === 'client')
 try {
   const snap = await getDoc(doc(db, "users", currentUser.uid));
   if (!snap.exists()) {
     alert("Compte non autorisé : aucun profil n'a été créé pour cet utilisateur. Contactez l'administrateur.");
     await logout();
   } else {
-    const role = snap.data().role;
-    myTech = String(snap.data().nom || "");
-    isAdmin = role === "admin";
-    localStorage.setItem("gmao_role_" + currentUser.uid, role);
+    const udata = snap.data();
+    userRole = udata.role || "tech";
+    myTech = String(udata.nom || "");
+    myClientName = String(udata.nom_client || "").trim();
+    isAdmin = userRole === "admin";
+    isClient = userRole === "client";
+    isStaff = !isClient;
+    if (isClient && !myClientName) {
+      alert("Profil client incomplet : le champ « nom_client » est manquant. Contactez A2CIM.");
+      await logout();
+    }
+    localStorage.setItem("gmao_role_" + currentUser.uid, userRole);
+    localStorage.setItem("gmao_client_" + currentUser.uid, myClientName);
   }
 } catch (err) {
   // Hors-ligne : on reprend le dernier rôle connu (les règles Firestore restent le vrai verrou)
-  isAdmin = localStorage.getItem("gmao_role_" + currentUser.uid) === "admin";
+  userRole = localStorage.getItem("gmao_role_" + currentUser.uid) || "tech";
+  myClientName = localStorage.getItem("gmao_client_" + currentUser.uid) || "";
+  isAdmin = userRole === "admin";
+  isClient = userRole === "client";
+  isStaff = !isClient;
 }
+
+const CLIENT_VIEWS = ["dashboard", "planning", "parc", "historique"];
 
 function applyRoleUI() {
   if (!isAdmin) {
     ["formAddClient", "formAddHypertherm"].forEach((id) => { const f = $(id); if (f && f.parentElement) f.parentElement.classList.add("hidden"); });
   }
+  if (isClient) {
+    document.querySelectorAll(".nav-link").forEach((l) => {
+      if (!CLIENT_VIEWS.includes(l.getAttribute("data-view"))) l.classList.add("hidden");
+    });
+    ["addInterventionBtn", "calendarClientFilter", "historiqueClient"].forEach((id) => { const el = $(id); if (el) el.classList.add("hidden"); });
+    if ($("dashTitle")) $("dashTitle").textContent = `Espace Client — ${myClientName}`;
+    if ($("dashSub")) $("dashSub").textContent = "Suivi en temps réel de votre parc machines, planning préventif et fiches SAV.";
+  }
   const aside = document.querySelector("aside");
-  const info = `<div class="text-xs text-blue-200 mb-2 truncate">${esc(currentUser.email)} · ${isAdmin ? "Admin" : "Technicien"}</div>`;
+  const roleLabel = isAdmin ? "Admin" : isClient ? `Client · ${myClientName}` : "Technicien";
+  const info = `<div class="text-xs text-blue-200 mb-2 truncate">${esc(currentUser.email)} · ${esc(roleLabel)}</div>`;
   if (aside) {
     aside.insertAdjacentHTML("beforeend", `<div class="p-4 border-t border-brand-800">${info}<button data-install class="w-full text-left px-4 py-2 text-sm text-amber-300 hover:bg-brand-800 rounded-xl mb-1"><i class="fa-solid fa-download mr-2"></i>Installer l'application</button><button data-act="logout" class="w-full text-left px-4 py-2 text-sm text-brand-100 hover:bg-brand-800 rounded-xl"><i class="fa-solid fa-right-from-bracket mr-2"></i>Déconnexion</button></div>`);
   }
@@ -176,11 +204,13 @@ async function upsertKit(client, machine, pieces) {
 // ---------------------------------------------------------------------
 // KITS (NOMENCLATURE)
 // ---------------------------------------------------------------------
-onSnapshot(query(collection(db, "kits")), (snapshot) => {
-  kitsDB = {};
-  snapshot.forEach((d) => { const x = d.data(); kitsDB[kitKey(x.client, x.machine)] = { id: d.id, pieces: x.pieces || [] }; });
-  renderParc();
-}, onListenError("kits"));
+if (isStaff) {
+  onSnapshot(query(collection(db, "kits")), (snapshot) => {
+    kitsDB = {};
+    snapshot.forEach((d) => { const x = d.data(); kitsDB[kitKey(x.client, x.machine)] = { id: d.id, pieces: x.pieces || [] }; });
+    renderParc();
+  }, onListenError("kits"));
+}
 
 window.ouvrirModalKit = function (client, machine) {
   $("kitModalMachineName").textContent = `${client} | ${machine}`;
@@ -223,7 +253,8 @@ window.sauvegarderKitFinal = async function () {
 // ---------------------------------------------------------------------
 // PARC CLIENTS
 // ---------------------------------------------------------------------
-onSnapshot(query(collection(db, "clients"), orderBy("nom", "asc")), (snapshot) => {
+const clientsQuery = isClient ? query(collection(db, "clients"), where("nom", "==", myClientName)) : query(collection(db, "clients"), orderBy("nom", "asc"));
+onSnapshot(clientsQuery, (snapshot) => {
   clientsCache = []; parcClientsDB = {};
   snapshot.forEach((d) => {
     const x = d.data();
@@ -255,7 +286,8 @@ function renderParc() {
           const serieHTML = info && info.serie ? `<span class="block text-[10px] text-slate-400 font-normal">S/N ${esc(info.serie)}</span>` : "";
           const iconColor = kit && kit.pieces.length > 0 ? "text-brand-500" : "text-slate-300";
           const delBtn = isAdmin ? `<button data-act="edit-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button><button data-act="del-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-red-500 px-1"><i class="fa-solid fa-xmark"></i></button>` : "";
-          return `<div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg mb-2 border border-slate-100"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-slate-400 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0"><button data-act="kit" data-client="${esc(cl.nom)}" data-machine="${esc(m)}" class="px-2 py-1 bg-white border border-slate-200 rounded hover:bg-slate-100"><i class="fa-solid fa-boxes-stacked ${iconColor}"></i></button>${delBtn}</div></div>`;
+          const kitBtn = isStaff ? `<button data-act="kit" data-client="${esc(cl.nom)}" data-machine="${esc(m)}" class="px-2 py-1 bg-white border border-slate-200 rounded hover:bg-slate-100"><i class="fa-solid fa-boxes-stacked ${iconColor}"></i></button>` : "";
+          return `<div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg mb-2 border border-slate-100"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-slate-400 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0">${kitBtn}${delBtn}</div></div>`;
         }).join("");
     const delClient = isAdmin ? `<button data-act="del-client" data-id="${esc(cl.id)}" class="absolute top-4 right-4 text-slate-300 hover:text-red-500"><i class="fa-solid fa-trash-can"></i></button>` : "";
     const addForm = isAdmin ? `<form data-machine-form="${esc(cl.id)}" class="mt-auto space-y-2 border-t border-slate-100 pt-3"><input type="text" name="type" placeholder="Type (ex : HPR 260)" required class="w-full px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><div class="flex gap-2"><input type="text" name="repere" placeholder="Repère (ex : Atelier A)" class="flex-1 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><input type="text" name="serie" placeholder="N° série" class="w-1/3 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"></div><button type="submit" class="w-full bg-slate-800 text-white py-1.5 rounded-lg text-sm hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Ajouter la machine</button></form>` : ""; 
@@ -424,12 +456,14 @@ function purchaseText(data, cycleInfo) {
     cycleInfo.parts.map((p) => `- [Réf: ${p.ref}] ${p.nom}`).join("\n") + "\n";
 }
 
-onSnapshot(query(collection(db, "hypertherm")), (snapshot) => {
-  hyperthermDB = [];
-  snapshot.forEach((d) => hyperthermDB.push({ ...d.data(), id: d.id }));
-  hyperthermDB.sort((a, b) => String(a.dateInstallation).localeCompare(String(b.dateInstallation)));
-  renderHypertherm();
-}, onListenError("hypertherm"));
+if (isStaff) {
+  onSnapshot(query(collection(db, "hypertherm")), (snapshot) => {
+    hyperthermDB = [];
+    snapshot.forEach((d) => hyperthermDB.push({ ...d.data(), id: d.id }));
+    hyperthermDB.sort((a, b) => String(a.dateInstallation).localeCompare(String(b.dateInstallation)));
+    renderHypertherm();
+  }, onListenError("hypertherm"));
+}
 
 function renderHypertherm() {
   const container = $("hypertherm-container"); if (!container) return;
@@ -548,9 +582,10 @@ function ouvrirActionModal(eventOrId) {
     else { affBadge.textContent = ""; affBadge.classList.add("hidden"); }
   }
 
-  $("btnSetEnCours").style.display = props.statut === "Planifié" ? "block" : "none";
-  $("btnSetTermine").style.display = props.statut !== "Terminé" ? "block" : "none";
+  $("btnSetEnCours").style.display = isStaff && props.statut === "Planifié" ? "block" : "none";
+  $("btnSetTermine").style.display = isStaff && props.statut !== "Terminé" ? "block" : "none";
   $("deleteOptionsDiv").style.display = isAdmin ? "block" : "none";
+  if ($("btnEditActionAffaire")) $("btnEditActionAffaire").style.display = isStaff ? "inline-block" : "none";
 
   const kit = kitsDB[kitKey(props.client, props.machine)];
   const ul = $("actionModalPDRList");
@@ -632,16 +667,18 @@ $("btnSetTermine").addEventListener("click", async () => {
 // ---------------------------------------------------------------------
 // TABLEAU DE BORD (GROUPÉ, 3 COLONNES)
 // ---------------------------------------------------------------------
-onSnapshot(query(collection(db, "interventions"), orderBy("date", "asc")), (snapshot) => {
+const interventionsQuery = isClient ? query(collection(db, "interventions"), where("client", "==", myClientName)) : query(collection(db, "interventions"), orderBy("date", "asc"));
+onSnapshot(interventionsQuery, (snapshot) => {
   const urgent = $("urgent-tasks-container"), upcoming = $("upcoming-tasks-container"), completed = $("completed-tasks-container");
   let urgentHTML = "", upcomingHTML = "", completedHTML = "";
   allInterventions = []; archivedInterventions = []; knownIds = new Set(); groupedInterventionsGlobal = {};
   let active = 0, retard = 0, enCours = 0, termine = 0;
   const todayStr = localDateStr();
 
-  snapshot.forEach((docSnap) => {
-    const data = docSnap.data(); data.id = docSnap.id;
-    knownIds.add(docSnap.id);
+  const docsSorted = snapshot.docs.map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }));
+  if (isClient) docsSorted.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+  docsSorted.forEach((data) => {
+    knownIds.add(data.id);
     if (data.statut === "Archivé") { archivedInterventions.push(data); return; }
     allInterventions.push(data);
 
@@ -695,12 +732,12 @@ function ouvrirModalGroupe(groupKey) {
   $("groupModalSub").textContent = `${g.dateAffichee} | ${g.type}`;
   let html = '<div class="space-y-2 mb-4">' + g.machines.map((m) => {
     const affTag = m.affaire ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 ml-1">Aff. ${esc(m.affaire)}</span>` : "";
-    const affBtn = `<button type="button" data-act="edit-affaire" data-id="${esc(m.id)}" title="${m.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold shrink-0"><i class="fa-solid fa-briefcase"></i></button>`;
+    const affBtn = isStaff ? `<button type="button" data-act="edit-affaire" data-id="${esc(m.id)}" title="${m.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold shrink-0"><i class="fa-solid fa-briefcase"></i></button>` : "";
     return m.statut === "Terminé"
       ? `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg bg-green-50"><div class="min-w-0"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-green-600 mt-1 font-bold"><i class="fa-solid fa-check mr-1"></i> Achevé par ${esc(m.technicien)}</p></div>${affBtn}</div>`
       : `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg hover:bg-slate-50 transition-colors"><div data-act="open-intv" data-id="${esc(m.id)}" class="flex-1 min-w-0 cursor-pointer"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-user-gear mr-1"></i> ${esc(m.technicien)}</p></div><div class="flex items-center gap-2 shrink-0">${affBtn}<button type="button" data-act="open-intv" data-id="${esc(m.id)}" class="text-slate-300 hover:text-slate-600 px-1"><i class="fa-solid fa-chevron-right"></i></button></div></div>`;
   }).join("") + "</div>";
-  if (g.statut === "Terminé") {
+  if (g.statut === "Terminé" && isStaff) {
     html += `<div class="mt-auto pt-4 border-t border-slate-200"><button id="btnRedigerFicheGroupe" data-act="fiche-globale" data-key="${esc(groupKey)}" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl shadow-md transition-transform transform hover:-translate-y-1"><i class="fa-solid fa-file-signature mr-2"></i> Rédiger la Fiche Globale (${g.machines.length} mach.)</button></div>`;
   }
   $("groupModalList").innerHTML = html;
@@ -856,15 +893,16 @@ const addBtn = $("addInterventionBtn");
 const viewsWithAddBtn = ["dashboard", "planning", "curatif", "preventif"];
 
 function showView(target) {
+  if (isClient && !CLIENT_VIEWS.includes(target)) return;
   if (!$(`view-${target}`)) return;
   appViews.forEach((v) => v.classList.add("hidden"));
   $(`view-${target}`).classList.remove("hidden");
   if (target === "planning" && fullCalendarInstance) setTimeout(() => fullCalendarInstance.render(), 100);
-  if (target === "docs") loadDocs();
-  if (target === "todo") renderTodo();
-  if (target === "pointage") loadPointage();
+  if (target === "docs" && isStaff) loadDocs();
+  if (target === "todo" && isStaff) renderTodo();
+  if (target === "pointage" && isStaff) loadPointage();
   if (addBtn) {
-    if (viewsWithAddBtn.includes(target)) { addBtn.classList.remove("opacity-0", "pointer-events-none"); addBtn.classList.add("opacity-100"); }
+    if (isStaff && viewsWithAddBtn.includes(target)) { addBtn.classList.remove("opacity-0", "pointer-events-none"); addBtn.classList.add("opacity-100"); }
     else { addBtn.classList.remove("opacity-100"); addBtn.classList.add("opacity-0", "pointer-events-none"); }
   }
   navLinks.forEach((l) => { l.classList.remove("bg-brand-800", "text-white"); l.classList.add("text-slate-400"); });
@@ -1046,9 +1084,13 @@ window.prepareAndPrint = async function () {
 // ---------------------------------------------------------------------
 // HISTORIQUE DES FICHES (consultation, correction, réimpression)
 // ---------------------------------------------------------------------
-onSnapshot(query(collection(db, "historique_interventions"), orderBy("timestamp_creation", "desc"), limit(300)), (snapshot) => {
+const histQuery = isClient
+  ? query(collection(db, "historique_interventions"), where("client", "==", myClientName))
+  : query(collection(db, "historique_interventions"), orderBy("timestamp_creation", "desc"), limit(300));
+onSnapshot(histQuery, (snapshot) => {
   historiqueDB = [];
   snapshot.forEach((d) => historiqueDB.push({ ...d.data(), id: d.id }));
+  if (isClient) historiqueDB.sort((a, b) => String(b.date_intervention || "").localeCompare(String(a.date_intervention || "")));
   renderHistorique();
 }, onListenError("historique"));
 
@@ -1084,16 +1126,17 @@ function renderHistorique() {
   c.innerHTML = list.map((h) => {
     const date = h.date_intervention ? parseLocal(h.date_intervention).toLocaleDateString("fr-FR") : "";
     const techs = (h.techniciens_intervenants || []).map((t) => t.nom).join(", ");
-    const canEdit = isAdmin || h.uid === currentUser.uid;
+    const canEdit = isStaff && (isAdmin || h.uid === currentUser.uid);
     const typ = ficheType(h);
-    const reopenId = (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours));
+    const reopenId = isStaff ? (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours)) : null;
     const reopen = reopenId ? `<button data-act="dossier-restore" data-id="${esc(reopenId)}" class="shrink-0 px-3 py-2 bg-orange-100 hover:bg-orange-200 text-orange-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "";
     const typeBadge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase ${typ === "Préventif" ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}">${typ}</span>`;
     const affBadge = h.numero_affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(h.numero_affaire)}</span>` : "";
     const badge = h.modifie_par ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">Modifiée</span>' : "";
     const affBtn = canEdit ? `<button data-act="hist-affaire" data-id="${esc(h.id)}" title="${h.numero_affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="shrink-0 px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold rounded-lg"><i class="fa-solid fa-briefcase mr-1"></i> ${h.numero_affaire ? "Affaire" : "+ Affaire"}</button>` : "";
     const btn = canEdit ? `<button data-act="open-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen-to-square mr-1"></i> Modifier</button>` : "";
-    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${btn}${affBtn}${reopen}</div></div>`;
+    const printBtn = isClient ? `<button data-act="print-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-print mr-1"></i> PDF</button>` : "";
+    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${printBtn}${btn}${affBtn}${reopen}</div></div>`;
   }).join("");
 }
 
@@ -1216,9 +1259,9 @@ function openDossier(id) {
   ov.id = "dossierModal";
   ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[75] px-3 backdrop-blur-sm";
   ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh]">
-    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>${intv.sousType === "Installation" ? "Installation multi-jours" : "Dossier multi-jours"}</h3>${intv.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : ""}<span id="dossierAffaireBadge" class="${intv.affaire ? "" : "hidden "}text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">${intv.affaire ? "Aff. " + esc(intv.affaire) : ""}</span><button data-act="dossier-affaire" data-id="${esc(id)}" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-0.5"></i>Affaire</button></div><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
+    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>${intv.sousType === "Installation" ? "Installation multi-jours" : "Dossier multi-jours"}</h3>${intv.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : ""}<span id="dossierAffaireBadge" class="${intv.affaire ? "" : "hidden "}text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">${intv.affaire ? "Aff. " + esc(intv.affaire) : ""}</span>${isStaff ? `<button data-act="dossier-affaire" data-id="${esc(id)}" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-0.5"></i>Affaire</button>` : ""}</div><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
     <div id="dossierBody" class="p-4 overflow-y-auto custom-scroll flex-1"></div>
-    <div class="p-4 border-t bg-slate-50 rounded-b-2xl space-y-2">
+    ${isStaff ? `<div class="p-4 border-t bg-slate-50 rounded-b-2xl space-y-2">
       <button data-act="passage-add" data-id="${esc(id)}" class="w-full py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Ajouter un passage</button>
       <div class="grid grid-cols-2 gap-2">
         <button data-act="dossier-fiche" data-id="${esc(id)}" data-mode="etape" class="py-2.5 bg-white border border-slate-300 text-slate-700 font-bold rounded-xl text-sm">Fiche d'étape</button>
@@ -1226,7 +1269,7 @@ function openDossier(id) {
       </div>
       <p class="text-[11px] text-slate-500">Fiche d'étape : le dossier reste ouvert. Fiche finale : le dossier est archivé après l'impression.</p>
       ${isAdmin ? `<button data-act="dossier-delete" data-id="${esc(id)}" class="w-full text-xs text-red-500 hover:text-red-700 font-medium">Supprimer ce dossier</button>` : ""}
-    </div></div>`;
+    </div>` : `<div class="p-3 border-t bg-slate-50 rounded-b-2xl text-center"><button data-act="dossier-close" class="px-6 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-sm">Fermer</button></div>`}</div>`;
   document.body.appendChild(ov);
   dossierUnsub = onSnapshot(query(collection(db, "interventions", id, "passages"), orderBy("date", "asc")), (snap) => {
     dossierData = { id, passages: snap.docs.map((d) => ({ ...d.data(), id: d.id })) };
@@ -1242,8 +1285,8 @@ function renderDossierBody() {
   if (ps.length === 0) html += '<p class="text-slate-400 text-sm italic text-center py-6">Aucun passage pour l\'instant. Cliquez sur « Ajouter un passage ».</p>';
   html += st.dates.map((date) => {
     const rows = ps.filter((p) => p.date === date).map((p) => {
-      const mine = isAdmin || p.uid === currentUser.uid;
-      const edit = `<button data-act="passage-edit" data-did="${esc(dossierData.id)}" data-id="${esc(p.id)}" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>`;
+      const mine = isStaff && (isAdmin || p.uid === currentUser.uid);
+      const edit = isStaff ? `<button data-act="passage-edit" data-did="${esc(dossierData.id)}" data-id="${esc(p.id)}" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>` : "";
       const del = mine ? `<button data-act="passage-del" data-did="${esc(dossierData.id)}" data-id="${esc(p.id)}" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : "";
       return `<div class="px-3 py-2 border-t border-slate-100 flex justify-between gap-2"><div class="min-w-0"><p class="text-sm font-bold text-slate-800">${esc(p.tech)} <span class="font-normal text-slate-500">· ${esc(p.qte)} ${p.unite === "Jour(s)" ? "j" : "h"}</span></p><p class="text-sm text-slate-600 whitespace-pre-line break-words">${esc(p.travaux)}</p></div><div class="shrink-0 flex gap-1">${edit}${del}</div></div>`;
     }).join("");
@@ -1926,10 +1969,12 @@ let todoTech = ls.get("gmao_todo_tech") || myTech || "ALL";
 let todoStatus = "Ouvert";
 let todoSearch = "";
 
-onSnapshot(collection(db, "taches"), (snap) => {
-  todoList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
-  renderTodo(); updateBadges();
-}, onListenError("taches"));
+if (isStaff) {
+  onSnapshot(collection(db, "taches"), (snap) => {
+    todoList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    renderTodo(); updateBadges();
+  }, onListenError("taches"));
+}
 
 function todoOpenCount() {
   return todoList.filter((t) => t.statut !== "Terminé" && (!myTech || (t.techs || []).includes(myTech))).length;
@@ -2559,6 +2604,64 @@ function openComptaEmailModal() {
   });
 }
 
+
+// ---------------------------------------------------------------------
+// IMPRESSION PDF DIRECTE DEPUIS L'HISTORIQUE (PORTAIL CLIENT)
+// ---------------------------------------------------------------------
+function printArchivedFiche(id) {
+  const h = historiqueDB.find((x) => x.id === id); if (!h) return;
+  const fmt = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`; };
+  const fmtFull = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
+  const [dT, hT] = String(h.date_tirage || "").split(" ");
+  const diag = h.forfait_diag || h.diagnostic || "";
+  const preventif = /pr[ée]ventive/i.test(diag);
+  const refForfait = h.forfait_ref || (preventif ? "PREV" : "DEPAN");
+  const nomForfait = h.forfait_nom || (preventif ? "SAV-Préventif" : "SAV-Depannage");
+  const dateValidite = h.date_validite || dT || h.date_intervention || localDateStr();
+
+  $("p_fisav").innerText = h.numero_fisav || "";
+  $("p_bottom_fisav").innerText = h.numero_fisav || "";
+  $("p_ref").innerText = h.reference_intervention || "";
+  $("p_date").innerText = h.date_intervention ? fmt(h.date_intervention) : "";
+  $("p_date_tirage").innerText = dT ? fmt(dT) : "";
+  $("p_heure_tirage").innerText = hT || "";
+  $("p_client").innerText = h.client || "";
+  $("p_machine").innerText = h.machine || "";
+  $("p_ref_machine").innerText = h.machine || "";
+  if ($("p_affaire_row") && $("p_affaire")) {
+    $("p_affaire").innerText = h.numero_affaire || "";
+    $("p_affaire_row").style.display = h.numero_affaire ? "" : "none";
+  }
+  if ($("p_sig_of")) $("p_sig_of").innerText = h.numero_fisav || "";
+  if ($("p_sig_validite")) $("p_sig_validite").innerText = fmtFull(dateValidite);
+  const travaux = h.travaux_realises || "";
+  $("p_travaux_content").innerHTML = esc(travaux).replace(/\n/g, "<br>");
+
+  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}<br><br><span style="padding-left:15px;">${esc(diag)}</span></td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
+  const techs = h.techniciens_intervenants || [];
+  techs.forEach((t) => {
+    rows += `<tr><td style="padding-top:10px;">FHTEC-EM2</td><td style="padding-top:10px;">Heure Technicien ${esc(t.nom)}</td><td style="padding-top:10px;text-align:center;">${esc(t.quantite)} ${t.unite === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:10px;text-align:right;">0,00</td><td style="padding-top:10px;text-align:right;">0,00</td></tr>`;
+  });
+  if (h.nb_deplacements > 0) rows += `<tr><td style="padding-top:10px;"></td><td style="padding-top:10px;">Nombre de déplacements</td><td style="padding-top:10px;text-align:center;">${esc(h.nb_deplacements)}</td><td></td><td></td></tr>`;
+  rows += '<tr><td style="height:30px;"></td><td></td><td></td><td></td><td></td></tr>';
+  $("p_lignes_prestations").innerHTML = rows;
+  const allTechs = techs.map((t) => t.nom).join(", ");
+  $("p_nom_tech").innerText = allTechs;
+  $("p_realise_par").innerText = allTechs;
+  $("p_somme_reporter").innerText = h.total_temps || "0,00";
+
+  const estLines = travaux.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 90)), 0) + techs.length * 2;
+  const flow = estLines > 32;
+  document.querySelector(".print-only").classList.toggle("print-flow", flow);
+  document.body.classList.toggle("print-flow-body", flow);
+  $("p_page").textContent = flow ? "Page : 1 (suite page suivante)" : "Page : 1";
+
+  const originalTitle = document.title;
+  document.title = `Fiche_${String(h.numero_fisav || "SAV").replace(/[^a-zA-Z0-9]/g, "_")}_${String(h.client || "").replace(/[^a-zA-Z0-9]/g, "_")}`;
+  window.addEventListener("afterprint", () => { document.title = originalTitle; }, { once: true });
+  setTimeout(() => window.print(), 250);
+}
+
 // ---------------------------------------------------------------------
 // ÉCOUTEURS DÉLÉGUÉS (remplacent tous les onclick/onsubmit inline dynamiques)
 // ---------------------------------------------------------------------
@@ -2577,6 +2680,7 @@ document.addEventListener("click", (e) => {
     case "rm-tech": return el.closest(".tech-row").remove();
     case "logout": return logout();
     case "open-fiche": return openFiche(id);
+    case "print-fiche": return printArchivedFiche(id);
     case "new-fiche": return newFiche();
     case "edit-machine": return openMachineEditor(id, machine);
     case "dossier": return openDossier(id);
