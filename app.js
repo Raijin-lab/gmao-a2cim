@@ -277,6 +277,11 @@ function renderClientSelects() {
 
 function renderParc() {
   const container = $("parc-container"); if (!container) return;
+  if (isClient) {
+    container.className = "grid grid-cols-1 gap-6";
+  } else {
+    container.className = "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6";
+  }
   container.innerHTML = clientsCache.map((cl) => {
     const machinesHTML = cl.machines.length === 0
       ? '<p class="text-xs text-slate-400 italic mb-2">Aucune machine.</p>'
@@ -287,11 +292,18 @@ function renderParc() {
           const iconColor = kit && kit.pieces.length > 0 ? "text-brand-500" : "text-slate-300";
           const delBtn = isAdmin ? `<button data-act="edit-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button><button data-act="del-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-red-500 px-1"><i class="fa-solid fa-xmark"></i></button>` : "";
           const kitBtn = isStaff ? `<button data-act="kit" data-client="${esc(cl.nom)}" data-machine="${esc(m)}" class="px-2 py-1 bg-white border border-slate-200 rounded hover:bg-slate-100"><i class="fa-solid fa-boxes-stacked ${iconColor}"></i></button>` : "";
-          return `<div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg mb-2 border border-slate-100"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-slate-400 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0">${kitBtn}${delBtn}</div></div>`;
+          const itemCls = isClient
+            ? "flex items-center justify-between bg-slate-50 px-4 py-3 rounded-xl border border-slate-200/80 shadow-sm"
+            : "flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg mb-2 border border-slate-100";
+          return `<div class="${itemCls}"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-brand-500 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0">${kitBtn}${delBtn}</div></div>`;
         }).join("");
     const delClient = isAdmin ? `<button data-act="del-client" data-id="${esc(cl.id)}" class="absolute top-4 right-4 text-slate-300 hover:text-red-500"><i class="fa-solid fa-trash-can"></i></button>` : "";
-    const addForm = isAdmin ? `<form data-machine-form="${esc(cl.id)}" class="mt-auto space-y-2 border-t border-slate-100 pt-3"><input type="text" name="type" placeholder="Type (ex : HPR 260)" required class="w-full px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><div class="flex gap-2"><input type="text" name="repere" placeholder="Repère (ex : Atelier A)" class="flex-1 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><input type="text" name="serie" placeholder="N° série" class="w-1/3 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"></div><button type="submit" class="w-full bg-slate-800 text-white py-1.5 rounded-lg text-sm hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Ajouter la machine</button></form>` : ""; 
-    return `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col relative h-full">${delClient}<div class="p-5 border-b border-slate-100 bg-brand-50"><h3 class="text-lg font-bold text-brand-900"><i class="fa-solid fa-building mr-2 text-brand-500"></i>${esc(cl.nom)}</h3></div><div class="p-5 flex-1 flex flex-col"><div class="mb-4 max-h-[200px] overflow-y-auto custom-scroll pr-2">${machinesHTML}</div>${addForm}</div></div>`;
+    const addForm = isAdmin ? `<form data-machine-form="${esc(cl.id)}" class="mt-auto space-y-2 border-t border-slate-100 pt-3"><input type="text" name="type" placeholder="Type (ex : HPR 260)" required class="w-full px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><div class="flex gap-2"><input type="text" name="repere" placeholder="Repère (ex : Atelier A)" class="flex-1 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><input type="text" name="serie" placeholder="N° série" class="w-1/3 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"></div><button type="submit" class="w-full bg-slate-800 text-white py-1.5 rounded-lg text-sm hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Ajouter la machine</button></form>` : "";
+    const listWrapCls = isClient
+      ? "grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[calc(100vh-230px)] overflow-y-auto custom-scroll pr-2"
+      : "mb-4 max-h-[200px] overflow-y-auto custom-scroll pr-2";
+    const countBadge = isClient ? `<span class="ml-auto text-xs font-bold px-3 py-1 rounded-full bg-white text-brand-800 border border-brand-200">${cl.machines.length} machine(s)</span>` : "";
+    return `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col relative h-full">${delClient}<div class="p-5 border-b border-slate-100 bg-brand-50 flex items-center gap-2"><h3 class="text-lg font-bold text-brand-900"><i class="fa-solid fa-building mr-2 text-brand-500"></i>${esc(cl.nom)}</h3>${countBadge}</div><div class="p-5 flex-1 flex flex-col"><div class="${listWrapCls}">${machinesHTML}</div>${addForm}</div></div>`;
   }).join("");
 }
 
