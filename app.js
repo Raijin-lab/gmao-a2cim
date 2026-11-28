@@ -774,6 +774,7 @@ function redigerFicheGlobaleTerminee(groupKey) {
   setEditMode(null);
 
   $("input_fisav").value = ""; $("input_reference").value = ""; $("input_deplacements").value = "";
+  if ($("input_kilometrage")) $("input_kilometrage").value = "";
   if ($("input_affaire")) $("input_affaire").value = g.affaire || (g.machines.find((m) => m.affaire) || {}).affaire || "";
   $("input_client").value = g.client;
   $("input_machine").value = `${g.machines.length} machine(s) (Voir détail)`;
@@ -793,11 +794,11 @@ function redigerFicheGlobaleTerminee(groupKey) {
     t += "\n✅ Résultat : Ensemble des équipements remis en production.";
     $("input_travaux").value = t;
   } else if (g.sousType === "Installation") {
-    $("input_forfait_ref").value = "INST"; $("input_forfait_nom").value = "SAV-Installation"; $("input_forfait_diag").value = "Installation et mise en service";
-    $("input_travaux").value = `Installation machine(s) : ${machinesList.join(", ")}${g.affaire ? `\nN° d'Affaire : ${g.affaire}` : ""}\n\nDétail des travaux : `;
+    $("input_forfait_ref").value = "INSTALL"; $("input_forfait_nom").value = "SAV-Installation"; $("input_forfait_diag").value = "Installation et mise en service";
+    $("input_travaux").value = `Installation machine(s) : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   } else {
     $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = "Intervention Curative Multi-machines";
-    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}${g.affaire ? `\nN° d'Affaire : ${g.affaire}` : ""}\n\nDétail des travaux : `;
+    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   }
   $("fiche-tech-list").innerHTML = [...allTechs].filter((t) => t && t !== "?").map(techRowHTML).join("");
   fermerModalGroupe();
@@ -1017,16 +1018,13 @@ window.prepareAndPrint = async function () {
   $("p_date").innerText = fmt(dateRaw);
   $("p_date_tirage").innerText = dateTirage ? fmt(dateTirage) : ""; $("p_heure_tirage").innerText = heureTirage;
   $("p_client").innerText = clientRaw; $("p_machine").innerText = machineRaw; $("p_ref_machine").innerText = machineRaw;
-  if ($("p_affaire_row") && $("p_affaire")) {
-    $("p_affaire").innerText = affaireRaw;
-    $("p_affaire_row").style.display = affaireRaw ? "" : "none";
-  }
+  // Le N° d'affaire reste strictement interne (non imprimé sur la fiche client Sage)
   if ($("p_sig_of")) $("p_sig_of").innerText = fisavRaw;
   if ($("p_sig_validite")) $("p_sig_validite").innerText = fmtFull(dateValidite);
   $("p_travaux_content").innerHTML = esc(travaux).replace(/\n/g, "<br>");
 
   const refForfait = $("input_forfait_ref").value, nomForfait = $("input_forfait_nom").value, diagForfait = $("input_forfait_diag").value;
-  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}<br><br><span style="padding-left:15px;">${esc(diagForfait)}</span></td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
+  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}${diagForfait ? `<br><span style="padding-left:12px;">${esc(diagForfait)}</span>` : ""}</td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
   const techNames = [], detailTechniciens = []; let totalQty = 0, currentUnit = "";
   document.querySelectorAll(".tech-row").forEach((row) => {
     const name = row.querySelector(".tech-name").value.trim().toUpperCase();
@@ -1034,11 +1032,13 @@ window.prepareAndPrint = async function () {
     const unit = row.querySelector(".tech-qty-unit").value;
     if (!name) return;
     techNames.push(name); detailTechniciens.push({ nom: name, quantite: qty, unite: unit }); totalQty += qty; currentUnit = unit;
-    rows += `<tr><td style="padding-top:10px;">FHTEC-EM2</td><td style="padding-top:10px;">Heure Technicien ${esc(name)}</td><td style="padding-top:10px;text-align:center;">${qty} ${unit === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:10px;text-align:right;">0,00</td><td style="padding-top:10px;text-align:right;">0,00</td></tr>`;
+    rows += `<tr><td style="padding-top:3px;">FHTEC-EM2</td><td style="padding-top:3px;">Heure Technicien ${esc(name)}</td><td style="padding-top:3px;text-align:center;">${qty} ${unit === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:3px;text-align:right;">0,00</td><td style="padding-top:3px;text-align:right;">0,00</td></tr>`;
   });
   const nbDepl = parseInt($("input_deplacements").value, 10) || 0;
-  if (nbDepl > 0) rows += `<tr><td style="padding-top:10px;"></td><td style="padding-top:10px;">Nombre de déplacements</td><td style="padding-top:10px;text-align:center;">${nbDepl}</td><td></td><td></td></tr>`;
-  rows += '<tr><td style="height:30px;"></td><td></td><td></td><td></td><td></td></tr>';
+  const kmVal = $("input_kilometrage") ? (parseInt($("input_kilometrage").value, 10) || 0) : 0;
+  if (nbDepl > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Nombre de déplacements</td><td style="padding-top:3px;text-align:center;">${nbDepl}</td><td></td><td></td></tr>`;
+  if (kmVal > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Kilométrage</td><td style="padding-top:3px;text-align:center;">${kmVal} km</td><td></td><td></td></tr>`;
+  rows += '<tr><td style="height:8px;"></td><td></td><td></td><td></td><td></td></tr>';
   $("p_lignes_prestations").innerHTML = rows;
   const allTechs = techNames.join(", ");
   $("p_nom_tech").innerText = allTechs; $("p_realise_par").innerText = allTechs;
@@ -1050,7 +1050,7 @@ window.prepareAndPrint = async function () {
     date_intervention: dateRaw, date_tirage: `${dateTirage} ${heureTirage}`, date_validite: dateValidite,
     forfait_ref: refForfait, forfait_nom: nomForfait, forfait_diag: diagForfait, diagnostic: diagForfait,
     type_fiche: ficheType({ forfait_ref: refForfait, forfait_diag: diagForfait }),
-    travaux_realises: travaux, techniciens_intervenants: detailTechniciens, total_temps: total, nb_deplacements: nbDepl
+    travaux_realises: travaux, techniciens_intervenants: detailTechniciens, total_temps: total, nb_deplacements: nbDepl, kilometrage: kmVal
   };
   window.__lastPrintedFiche = { date: dateRaw, techs: detailTechniciens, client: clientRaw, machine: machineRaw, affaire: affaireRaw, type: payload.type_fiche };
   try {
@@ -1166,6 +1166,7 @@ function openFiche(id) {
   const h = historiqueDB.find((x) => x.id === id); if (!h) return;
   const diag = h.forfait_diag || h.diagnostic || "";
   const preventif = /pr[ée]ventive/i.test(diag);
+  const isInstall = /installation/i.test(diag);
   const [dT, hT] = String(h.date_tirage || "").split(" ");
   $("input_fisav").value = h.numero_fisav || ""; $("input_reference").value = h.reference_intervention || "";
   if ($("input_affaire")) $("input_affaire").value = h.numero_affaire || "";
@@ -1173,11 +1174,12 @@ function openFiche(id) {
   $("input_date").value = h.date_intervention || localDateStr();
   $("input_date_tirage").value = dT || localDateStr(); $("input_heure_tirage").value = hT || "";
   if ($("input_date_validite")) $("input_date_validite").value = h.date_validite || dT || h.date_intervention || localDateStr();
-  $("input_forfait_ref").value = h.forfait_ref || (preventif ? "PREV" : "DEPAN");
-  $("input_forfait_nom").value = h.forfait_nom || (preventif ? "SAV-Préventif" : "SAV-Depannage");
+  $("input_forfait_ref").value = h.forfait_ref || (preventif ? "PREV" : isInstall ? "INSTALL" : "DEPAN");
+  $("input_forfait_nom").value = h.forfait_nom || (preventif ? "SAV-Préventif" : isInstall ? "SAV-Installation" : "SAV-Depannage");
   $("input_forfait_diag").value = diag;
   $("input_travaux").value = h.travaux_realises || "";
   $("input_deplacements").value = h.nb_deplacements || "";
+  if ($("input_kilometrage")) $("input_kilometrage").value = h.kilometrage || "";
   $("fiche-tech-list").innerHTML = (h.techniciens_intervenants || []).map((t) => techRowHTML(t.nom, t.quantite, t.unite)).join("");
   window.__pendingArchive = [];
   setEditMode(id);
@@ -1187,7 +1189,7 @@ function openFiche(id) {
 function newFiche() {
   if (!confirm("Vider le formulaire et commencer une nouvelle fiche ?")) return;
   setEditMode(null); window.__pendingArchive = [];
-  ["input_fisav", "input_reference", "input_affaire", "input_client", "input_machine", "input_travaux", "input_forfait_diag", "input_deplacements"].forEach((id) => { if ($(id)) $(id).value = ""; });
+  ["input_fisav", "input_reference", "input_affaire", "input_client", "input_machine", "input_travaux", "input_forfait_diag", "input_deplacements", "input_kilometrage"].forEach((id) => { if ($(id)) $(id).value = ""; });
   $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage";
   $("input_date").value = localDateStr();
   if ($("input_date_validite")) $("input_date_validite").value = localDateStr();
@@ -1226,7 +1228,6 @@ function buildDossierTravaux(intv, passages, mode) {
   const byTech = (x, y) => String(x.tech).localeCompare(String(y.tech), "fr");
   let t = mode === "final" ? "" : "[FICHE D'ÉTAPE : intervention en cours]\n";
   t += intv.sousType === "Installation" ? "Installation machine réalisée sur plusieurs jours.\n" : "Intervention curative réalisée sur plusieurs jours.\n";
-  if (intv.affaire) t += `N° d'Affaire : ${intv.affaire}\n`;
   if (intv.panne) t += `Motif : ${intv.panne}\n`;
   t += `Machine : ${intv.machine}\n`;
 
@@ -1418,11 +1419,12 @@ function genererFicheDossier(id, mode) {
   $("input_client").value = intv.client; $("input_machine").value = intv.machine;
   $("input_date").value = st.dates[st.dates.length - 1];
   const isInst = intv.sousType === "Installation";
-  $("input_forfait_ref").value = isInst ? "INST" : "DEPAN";
+  $("input_forfait_ref").value = isInst ? "INSTALL" : "DEPAN";
   $("input_forfait_nom").value = isInst ? "SAV-Installation" : "SAV-Depannage";
   $("input_forfait_diag").value = intv.panne || (isInst ? "Installation machine neuve" : "Intervention curative sur plusieurs jours");
   $("input_travaux").value = buildDossierTravaux(intv, ps, mode);
   $("input_deplacements").value = st.deplacements;
+  if ($("input_kilometrage")) $("input_kilometrage").value = existing ? (existing.kilometrage || "") : "";
   $("fiche-tech-list").innerHTML = Object.entries(st.totals).map(([k, v]) => { const [tech, unite] = k.split("||"); return techRowHTML(tech, v, unite); }).join("");
   window.__pendingArchive = mode === "final" ? [id] : [];
   setEditMode(existing ? existing.id : null);
@@ -1794,12 +1796,14 @@ function chantierSummary(list) {
   const m = new Map();
   list.forEach((d) => (d.entrees || []).forEach((e) => {
     if (e.type === "absence") return;
-    const k = isAtelierEntry(e) ? "Atelier" : String(e.chantier || clientOf(e)).trim() || "(sans libellé)";
-    const o = m.get(k) || { label: k, total: 0, byTech: {}, days: new Set() };
+    const isAt = isAtelierEntry(e);
+    const k = isAt ? "Atelier" : String(e.chantier || clientOf(e)).trim() || "(sans libellé)";
+    const o = m.get(k) || { label: k, client: isAt ? "Atelier" : clientOf(e), affaire: "", total: 0, byTech: {}, days: new Set() };
+    if (!isAt && e.affaire && !o.affaire) o.affaire = String(e.affaire).trim();
     const h = Number(e.heures) || 0;
     o.total += h; o.byTech[d.tech] = (o.byTech[d.tech] || 0) + h; o.days.add(d.date); m.set(k, o);
   }));
-  return [...m.values()].map((o) => ({ label: o.label, total: o.total, byTech: o.byTech, days: o.days.size })).sort((x, y) => y.total - x.total || x.label.localeCompare(y.label, "fr"));
+  return [...m.values()].map((o) => ({ label: o.label, client: o.client, affaire: o.affaire, total: o.total, byTech: o.byTech, days: o.days.size })).sort((x, y) => y.total - x.total || x.label.localeCompare(y.label, "fr"));
 }
 const csvCell = (v) => { const s = String(v == null ? "" : v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 function pointageCsv(list, feries, ym) {
@@ -1865,7 +1869,7 @@ const RP_CSS = `<style>
 </style>`;
 
 function reportHTML(o) {
-  const { ym, techs, days, docs, feries, list, today } = o;
+  const { ym, techs, days, docs, feries, list, today, historique = [] } = o;
   const [y, m] = ym.split("-").map(Number);
   const monthLabel = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   const half = HEURES_JOUR / 2;
@@ -1904,7 +1908,25 @@ function reportHTML(o) {
   }).join("") || '<p class="note">Aucun déplacement ce mois-ci.</p>';
 
   const ch = chantierSummary(list);
-  const chRows = ch.map((r) => `<tr><td class="l">${esc(r.label)}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`).join("");
+  const chRows = ch.map((r) => {
+    const cleanLabel = r.label.replace(/\s*\[Aff\.[^\]]*\]\s*$/, "");
+    let aff = r.affaire || "";
+    const matchedFIs = historique.filter((h) => {
+      if (!h.numero_fisav) return false;
+      if (aff && h.numero_affaire && String(h.numero_affaire).trim().toLowerCase() === aff.toLowerCase()) return true;
+      return r.client && r.client !== "Atelier"
+        && String(h.client || "").trim().toLowerCase() === r.client.toLowerCase()
+        && String(h.date_intervention || "").startsWith(ym);
+    });
+    if (!aff) {
+      const fWithAff = matchedFIs.find((h) => h.numero_affaire);
+      if (fWithAff) aff = fWithAff.numero_affaire;
+    }
+    const fiList = [...new Set(matchedFIs.map((h) => h.numero_fisav).filter(Boolean))];
+    const fiHtml = fiList.length ? `<span style="color:#166534;font-weight:700">${esc(fiList.join(", "))}</span>` : '<span style="color:#94a3b8">—</span>';
+    const affHtml = aff ? `<b>${esc(aff)}</b>` : '<span style="color:#94a3b8">—</span>';
+    return `<tr><td class="l">${esc(cleanLabel)}</td><td>${affHtml}</td><td>${fiHtml}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`;
+  }).join("");
 
   const dayW = ((81) / days.length).toFixed(3);
   return `${RP_CSS}<div class="rp">
@@ -1943,8 +1965,8 @@ function reportHTML(o) {
 </div>
 <h2>3. Détail des déplacements (hors atelier)</h2>${detail}
 <div class="rp-block">
-<h2>4. Heures par client / chantier</h2>
-${chRows ? `<table><thead><tr><th class="l">Client · chantier / N° d'affaire</th><th style="width:10%">Heures</th><th style="width:8%">Jours</th><th class="l" style="width:38%">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
+<h2>4. Heures par client / chantier, N° d'Affaire &amp; N° FI validées</h2>
+${chRows ? `<table><thead><tr><th class="l">Client · chantier</th><th style="width:13%">N° d'Affaire</th><th style="width:15%">N° FI (Validé)</th><th style="width:8%">Heures</th><th style="width:6%">Jours</th><th class="l" style="width:28%">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
 <p class="note"><b>Règle de calcul :</b> une journée compte comme déplacement lorsque le technicien passe plus d'une demi-journée (plus de ${fmtH(half)} h) chez un client, ou intervient chez 2 clients ou plus dans la même journée. Le travail uniquement en atelier compte comme journée normale. Journée de référence : ${fmtH(HEURES_JOUR)} h ; jours travaillés arrondis au quart de journée.</p>
 <table class="sig"><tr><td><b>Établi par :</b><br>Date :</td><td><b>Visa du responsable :</b><br>Date :</td></tr></table>
 </div>
@@ -2281,7 +2303,7 @@ function exportPointagePdf() {
   const missing = TECHS.map((t) => [t, techSummary(t, days, ptDocs, ptFeries, today).missing]).filter((x) => x[1] > 0);
   if (missing.length && !confirm("Des jours ouvrés restent à compléter :\n" + missing.map((x) => `• ${x[0]} : ${x[1]} jour(s)`).join("\n") + "\n\nExporter le PDF quand même ?")) return;
   const host = $("print-report"); if (!host) return;
-  host.innerHTML = reportHTML({ ym: ptMonth, techs: TECHS, days, docs: ptDocs, feries: ptFeries, list: ptDocList, today });
+  host.innerHTML = reportHTML({ ym: ptMonth, techs: TECHS, days, docs: ptDocs, feries: ptFeries, list: ptDocList, today, historique: historiqueDB });
   const title = document.title;
   document.title = `Presence_${ptMonth}`;
   document.body.classList.add("print-report-mode");
@@ -2640,22 +2662,20 @@ function printArchivedFiche(id) {
   $("p_client").innerText = h.client || "";
   $("p_machine").innerText = h.machine || "";
   $("p_ref_machine").innerText = h.machine || "";
-  if ($("p_affaire_row") && $("p_affaire")) {
-    $("p_affaire").innerText = h.numero_affaire || "";
-    $("p_affaire_row").style.display = h.numero_affaire ? "" : "none";
-  }
+  // Le N° d'affaire reste interne (non imprimé sur la fiche client Sage)
   if ($("p_sig_of")) $("p_sig_of").innerText = h.numero_fisav || "";
   if ($("p_sig_validite")) $("p_sig_validite").innerText = fmtFull(dateValidite);
   const travaux = h.travaux_realises || "";
   $("p_travaux_content").innerHTML = esc(travaux).replace(/\n/g, "<br>");
 
-  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}<br><br><span style="padding-left:15px;">${esc(diag)}</span></td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
+  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}${diag ? `<br><span style="padding-left:12px;">${esc(diag)}</span>` : ""}</td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
   const techs = h.techniciens_intervenants || [];
   techs.forEach((t) => {
-    rows += `<tr><td style="padding-top:10px;">FHTEC-EM2</td><td style="padding-top:10px;">Heure Technicien ${esc(t.nom)}</td><td style="padding-top:10px;text-align:center;">${esc(t.quantite)} ${t.unite === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:10px;text-align:right;">0,00</td><td style="padding-top:10px;text-align:right;">0,00</td></tr>`;
+    rows += `<tr><td style="padding-top:3px;">FHTEC-EM2</td><td style="padding-top:3px;">Heure Technicien ${esc(t.nom)}</td><td style="padding-top:3px;text-align:center;">${esc(t.quantite)} ${t.unite === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:3px;text-align:right;">0,00</td><td style="padding-top:3px;text-align:right;">0,00</td></tr>`;
   });
-  if (h.nb_deplacements > 0) rows += `<tr><td style="padding-top:10px;"></td><td style="padding-top:10px;">Nombre de déplacements</td><td style="padding-top:10px;text-align:center;">${esc(h.nb_deplacements)}</td><td></td><td></td></tr>`;
-  rows += '<tr><td style="height:30px;"></td><td></td><td></td><td></td><td></td></tr>';
+  if (h.nb_deplacements > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Nombre de déplacements</td><td style="padding-top:3px;text-align:center;">${esc(h.nb_deplacements)}</td><td></td><td></td></tr>`;
+  if (h.kilometrage > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Kilométrage</td><td style="padding-top:3px;text-align:center;">${esc(h.kilometrage)} km</td><td></td><td></td></tr>`;
+  rows += '<tr><td style="height:8px;"></td><td></td><td></td><td></td><td></td></tr>';
   $("p_lignes_prestations").innerHTML = rows;
   const allTechs = techs.map((t) => t.nom).join(", ");
   $("p_nom_tech").innerText = allTechs;
