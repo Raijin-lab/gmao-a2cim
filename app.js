@@ -79,6 +79,7 @@ refreshInstallUI();
 // ---------------------------------------------------------------------
 const currentUser = await authReady;
 let isAdmin = false;
+let myTech = "";   // prénom du technicien connecté (champ facultatif « nom » du profil users)
 try {
   const snap = await getDoc(doc(db, "users", currentUser.uid));
   if (!snap.exists()) {
@@ -86,6 +87,7 @@ try {
     await logout();
   } else {
     const role = snap.data().role;
+    myTech = String(snap.data().nom || "");
     isAdmin = role === "admin";
     localStorage.setItem("gmao_role_" + currentUser.uid, role);
   }
@@ -760,6 +762,8 @@ function showView(target) {
   $(`view-${target}`).classList.remove("hidden");
   if (target === "planning" && fullCalendarInstance) setTimeout(() => fullCalendarInstance.render(), 100);
   if (target === "docs") loadDocs();
+  if (target === "todo") renderTodo();
+  if (target === "pointage") loadPointage();
   if (addBtn) {
     if (viewsWithAddBtn.includes(target)) { addBtn.classList.remove("opacity-0", "pointer-events-none"); addBtn.classList.add("opacity-100"); }
     else { addBtn.classList.remove("opacity-100"); addBtn.classList.add("opacity-0", "pointer-events-none"); }
@@ -1455,10 +1459,10 @@ function renderZones() { renderZone("curatif"); renderZone("preventif"); }
 // Compteur rouge "à rédiger" sur les menus Préventif et Curatif
 function updateBadges() {
   const n = (type) => allInterventions.filter((i) => i.type === type && i.statut === "Terminé").length;
-  const vals = { curatif: n("Curatif"), preventif: n("Préventif") };
+  const vals = { curatif: n("Curatif"), preventif: n("Préventif"), todo: typeof todoOpenCount === "function" ? todoOpenCount() : 0 };
   document.querySelectorAll("[data-badge]").forEach((el) => {
     const v = vals[el.dataset.badge] || 0;
-    el.textContent = v; el.title = "Fiches à rédiger"; el.classList.toggle("hidden", v === 0);
+    el.textContent = v; el.title = el.dataset.badge === "todo" ? "Tâches ouvertes" : "Fiches à rédiger"; el.classList.toggle("hidden", v === 0);
   });
 }
 
@@ -1477,6 +1481,528 @@ function zoneFiche(id) {
 });
 if ($("historiqueMois")) $("historiqueMois").addEventListener("change", (e) => { historiqueMonth = e.target.value; renderHistorique(); });
 if ($("historiqueClient")) $("historiqueClient").addEventListener("change", (e) => { historiqueClient = e.target.value; renderHistorique(); });
+
+// ---------------------------------------------------------------------
+// TO-DO LIST PAR TECHNICIEN + PRÉSENCE & CHANTIERS (pages séparées)
+// ---------------------------------------------------------------------
+const TECHS = (() => {
+  const l = Array.from(document.querySelectorAll('input[name="tech"]')).map((cb) => cb.value);
+  return l.length ? l : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
+})();
+const ls = {
+  get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignoré */ } }
+};
+myTech = TECHS.find((t) => t.toLowerCase() === myTech.trim().toLowerCase()) || ls.get("gmao_my_tech") || "";
+
+// <PURE5>
+const HEURES_JOUR = 8;   // journée standard (modifiable) ; une demi-journée = la moitié
+const ABSENCE_MOTIFS = ["Congé payé", "Congé sans solde", "Maladie", "Récupération", "Autre"];
+const fmtH = (x) => String(Math.round((Number(x) || 0) * 100) / 100).replace(".", ",");
+function monthDays(ym) {
+  const [y, m] = ym.split("-").map(Number), n = new Date(y, m, 0).getDate();
+  return Array.from({ length: n }, (_, i) => `${y}-${p2(m)}-${p2(i + 1)}`);
+}
+function shiftMonth(ym, delta) {
+  const [y, m] = ym.split("-").map(Number), x = new Date(y, m - 1 + delta, 1);
+  return `${x.getFullYear()}-${p2(x.getMonth() + 1)}`;
+}
+const isWeekend = (ds) => { const g = parseLocal(ds).getDay(); return g === 0 || g === 6; };
+function dayTotals(entrees) {
+  let worked = 0, abs = 0;
+  (entrees || []).forEach((e) => { const h = Number(e.heures) || 0; if (e.type === "absence") abs += h; else worked += h; });
+  return { worked, abs };
+}
+// Déplacement (panier) : plus d'une demi-journée chez un client, OU 2 clients ou plus dans la journée.
+// L'atelier seul (ou une demi-journée exacte chez un client) = journée normale.
+const q4 = (x) => Math.round(x * 4) / 4;   // arrondi au quart de journée
+const clientOf = (e) => String(e.client || String(e.chantier || "").split(" · ")[0] || "").trim();
+const isAtelierEntry = (e) => e.type === "atelier" || (e.type !== "absence" && clientOf(e).toLowerCase() === "atelier");
+function deplacementInfo(entrees) {
+  const half = HEURES_JOUR / 2, byClient = new Map(); let atelier = 0;
+  (entrees || []).forEach((e) => {
+    if (e.type === "absence") return;
+    const h = Number(e.heures) || 0;
+    if (isAtelierEntry(e)) { atelier += h; return; }
+    const nom = clientOf(e), k = nom.toLowerCase();
+    if (!k) return;
+    const o = byClient.get(k) || { nom, heures: 0 };
+    o.heures += h; byClient.set(k, o);
+  });
+  const clients = [...byClient.values()], clientHeures = clients.reduce((n, c) => n + c.heures, 0);
+  const reason = clients.length >= 2 ? "2 clients ou plus" : clientHeures > half ? "plus d'une demi-journée chez un client" : "";
+  return { deplacement: reason !== "", reason, clients, clientHeures, atelier };
+}
+const entryLabel = (e) => (e.type === "absence" ? `Absence (${e.motif || "Autre"})` : isAtelierEntry(e) ? "Atelier" : e.chantier || clientOf(e));
+
+function cellInfo(doc, holiday, ds, today) {
+  const entrees = (doc && doc.entrees) || [];
+  const t = dayTotals(entrees), di = deplacementInfo(entrees);
+  const title = entrees.map((e) => entryLabel(e) + " : " + fmtH(e.heures) + " h").join("\n") + (di.deplacement ? `\nDéplacement : ${di.reason}` : "");
+  if (t.worked === 0 && t.abs === 0) {
+    if (holiday) return { text: "F", cls: "holiday", title: holiday.libelle || "Jour férié", depl: false };
+    if (isWeekend(ds)) return { text: "", cls: "weekend", title: "", depl: false };
+    if (ds < today) return { text: "·", cls: "missing", title: "À compléter", depl: false };
+    return { text: "", cls: "empty", title: "", depl: false };
+  }
+  if (t.worked === 0) return { text: t.abs >= HEURES_JOUR ? "A" : "A" + fmtH(t.abs), cls: "absent", title, depl: false };
+  if (t.abs > 0) return { text: fmtH(t.worked) + "+A", cls: "mixed", title, depl: di.deplacement };
+  return { text: fmtH(t.worked), cls: t.worked > HEURES_JOUR ? "over" : t.worked >= HEURES_JOUR ? "full" : "part", title, depl: di.deplacement };
+}
+function techSummary(tech, days, docs, feries, today) {
+  let worked = 0, abs = 0, joursTrav = 0, joursDepl = 0, deplacements = 0, missing = 0; const motifs = {};
+  days.forEach((ds) => {
+    const d = docs[`${ds}__${tech}`], ent = (d && d.entrees) || [], t = dayTotals(ent);
+    worked += t.worked; abs += t.abs;
+    if (t.worked > 0) {
+      const frac = Math.min(1, q4(t.worked / HEURES_JOUR));
+      joursTrav += frac;
+      if (deplacementInfo(ent).deplacement) { deplacements++; joursDepl += frac; }
+    }
+    ent.filter((e) => e.type === "absence").forEach((e) => { const m = e.motif || "Autre"; motifs[m] = (motifs[m] || 0) + (Number(e.heures) || 0); });
+    if (t.worked === 0 && t.abs === 0 && !feries[ds] && !isWeekend(ds) && ds < today) missing++;
+  });
+  return { worked, abs, joursTrav, joursDepl, joursNormaux: joursTrav - joursDepl, deplacements, missing, motifs };
+}
+function chantierSummary(list) {
+  const m = new Map();
+  list.forEach((d) => (d.entrees || []).forEach((e) => {
+    if (e.type === "absence") return;
+    const k = isAtelierEntry(e) ? "Atelier" : String(e.chantier || clientOf(e)).trim() || "(sans libellé)";
+    const o = m.get(k) || { label: k, total: 0, byTech: {}, days: new Set() };
+    const h = Number(e.heures) || 0;
+    o.total += h; o.byTech[d.tech] = (o.byTech[d.tech] || 0) + h; o.days.add(d.date); m.set(k, o);
+  }));
+  return [...m.values()].map((o) => ({ label: o.label, total: o.total, byTech: o.byTech, days: o.days.size })).sort((x, y) => y.total - x.total || x.label.localeCompare(y.label, "fr"));
+}
+const csvCell = (v) => { const s = String(v == null ? "" : v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+function pointageCsv(list, feries, ym) {
+  const rows = [["Date", "Technicien", "Type", "Client / Chantier / Motif", "Heures", "Jour avec déplacement"]];
+  list.slice().sort((x, y) => x.date.localeCompare(y.date) || x.tech.localeCompare(y.tech, "fr")).forEach((d) => {
+    const dep = deplacementInfo(d.entrees).deplacement ? "Oui" : "Non";
+    (d.entrees || []).forEach((e) => {
+      const abs = e.type === "absence", at = isAtelierEntry(e);
+      rows.push([fmtDate(d.date), d.tech, abs ? "Absence" : at ? "Atelier" : "Client", abs ? e.motif || "" : at ? "Atelier" : e.chantier || clientOf(e), fmtH(e.heures), abs ? "" : dep]);
+    });
+  });
+  Object.keys(feries).filter((ds) => ds.startsWith(ym)).sort().forEach((ds) => rows.push([fmtDate(ds), "Tous", "Jour férié", feries[ds].libelle || "", "0", ""]));
+  return "\ufeff" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
+}
+
+// ----- Rapport mensuel imprimable (enregistré en PDF depuis la boîte d'impression) -----
+const WD_LETTER = ["D", "L", "M", "M", "J", "V", "S"];
+const WD_FULL = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const RP_CSS = `<style>
+.rp{page:report;font-family:Arial,Helvetica,sans-serif;color:#000;font-size:10px}
+.rp h1{font-size:17px;margin:0}.rp .sub{margin:2px 0 8px;font-size:11px;color:#333}
+.rp h2{font-size:12px;margin:12px 0 4px;border-bottom:1px solid #000;padding-bottom:2px}
+.rp h3{font-size:10.5px;margin:8px 0 3px}
+.rp table{border-collapse:collapse;width:100%}
+.rp th,.rp td{border:1px solid #444;padding:2px 4px;text-align:center}
+.rp th{background:#e6e6e6;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp td.l,.rp th.l{text-align:left}
+.rp .grid{table-layout:fixed;font-size:7.5px}.rp .grid th,.rp .grid td{padding:1px 0}
+.rp .we{background:#efefef}.rp .hol{background:#e9ddff}.rp .dep{background:#dbeafe;font-weight:bold}.rp .abs{background:#fde2e2}
+.rp .we,.rp .hol,.rp .dep,.rp .abs{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp small{font-size:8px;color:#444}.rp .note{font-size:8.5px;color:#333;margin-top:6px}
+.rp .sig{margin-top:16px}.rp .sig td{height:44px;text-align:left;vertical-align:top;font-size:9px;width:50%}
+.rp .brk{page-break-before:always}
+</style>`;
+
+function reportHTML(o) {
+  const { ym, techs, days, docs, feries, list, today } = o;
+  const [y, m] = ym.split("-").map(Number);
+  const monthLabel = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  const half = HEURES_JOUR / 2;
+  const sums = techs.map((t) => ({ tech: t, ...techSummary(t, days, docs, feries, today) }));
+  const T = sums.reduce((a, s) => ({ worked: a.worked + s.worked, abs: a.abs + s.abs, joursTrav: a.joursTrav + s.joursTrav, joursNormaux: a.joursNormaux + s.joursNormaux, deplacements: a.deplacements + s.deplacements }), { worked: 0, abs: 0, joursTrav: 0, joursNormaux: 0, deplacements: 0 });
+  const absDays = (h) => fmtH(q4(h / HEURES_JOUR));
+
+  const sumRows = sums.map((s) => `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)}</td><td>${fmtH(s.joursNormaux)}</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)}</td><td>${s.abs ? absDays(s.abs) : "0"}${s.abs ? `<br><small>${Object.entries(s.motifs).map(([mo, h]) => `${esc(mo)} ${absDays(h)} j`).join(" · ")}</small>` : ""}</td></tr>`).join("");
+  const feriesList = days.filter((ds) => feries[ds]).map((ds) => `${fmtDate(ds)} (${esc(feries[ds].libelle || "férié")})`).join(" · ");
+
+  const head = days.map((ds) => { const d = parseLocal(ds); return `<th class="${feries[ds] ? "hol" : isWeekend(ds) ? "we" : ""}">${d.getDate()}<br>${WD_LETTER[d.getDay()]}</th>`; }).join("");
+  const gridRows = sums.map((s) => {
+    const cells = days.map((ds) => {
+      const ent = (docs[`${ds}__${s.tech}`] || {}).entrees || [], t = dayTotals(ent), di = deplacementInfo(ent);
+      let text = "", cls = feries[ds] ? "hol" : isWeekend(ds) ? "we" : "";
+      if (t.worked > 0) { text = fmtH(t.worked) + (di.deplacement ? "D" : "") + (t.abs ? "+A" : ""); if (di.deplacement) cls = "dep"; }
+      else if (t.abs > 0) { text = t.abs >= HEURES_JOUR ? "A" : "A" + fmtH(t.abs); cls = "abs"; }
+      else if (feries[ds]) text = "F";
+      return `<td class="${cls}">${text}</td>`;
+    }).join("");
+    return `<tr><td class="l"><b>${esc(s.tech)}</b></td>${cells}<td>${fmtH(s.worked)}</td><td><b>${s.deplacements}</b></td></tr>`;
+  }).join("");
+
+  const detail = sums.map((s) => {
+    const lines = days.map((ds) => {
+      const ent = (docs[`${ds}__${s.tech}`] || {}).entrees || [], di = deplacementInfo(ent);
+      if (!di.deplacement) return "";
+      const what = di.clients.map((c) => `${esc(c.nom)} ${fmtH(c.heures)} h`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
+      return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td class="l">${esc(di.reason)}</td></tr>`;
+    }).filter(Boolean);
+    return lines.length ? `<h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table><thead><tr><th class="l" style="width:22%">Date</th><th class="l">Client(s)</th><th class="l" style="width:34%">Motif</th></tr></thead><tbody>${lines.join("")}</tbody></table>` : "";
+  }).join("") || '<p class="note">Aucun déplacement ce mois-ci.</p>';
+
+  const ch = chantierSummary(list);
+  const chRows = ch.map((r) => `<tr><td class="l">${esc(r.label)}</td><td>${fmtH(r.total)}</td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`).join("");
+
+  return `${RP_CSS}<div class="rp">
+<h1>A2CIM : Suivi de présence et déplacements</h1>
+<p class="sub">Période : <b style="text-transform:capitalize">${esc(monthLabel)}</b> · Édité le ${new Date().toLocaleDateString("fr-FR")}${feriesList ? ` · Jours fériés : ${feriesList}` : ""}</p>
+<h2>1. Récapitulatif par technicien</h2>
+<table><thead><tr><th class="l">Technicien</th><th>Jours travaillés</th><th>dont jours normaux<br><small>(sans déplacement)</small></th><th>Déplacements<br><small>(hors atelier)</small></th><th>Heures travaillées</th><th>Absences (jours)</th></tr></thead>
+<tbody>${sumRows}</tbody><tfoot><tr><th class="l">TOTAL</th><th>${fmtH(T.joursTrav)}</th><th>${fmtH(T.joursNormaux)}</th><th>${T.deplacements}</th><th>${fmtH(T.worked)}</th><th>${absDays(T.abs)}</th></tr></tfoot></table>
+<h2>2. Tableau des jours</h2>
+<table class="grid"><colgroup><col style="width:26mm">${days.map(() => "<col>").join("")}<col style="width:11mm"><col style="width:9mm"></colgroup><thead><tr><th class="l">Technicien</th>${head}<th>Total h</th><th>Dépl.</th></tr></thead><tbody>${gridRows}</tbody></table>
+<p class="note">Légende : chiffre = heures travaillées · <b>D</b> = jour avec déplacement (panier) · A = absence (A4 = demi-journée) · F = jour férié · case grisée = week-end.</p>
+<div class="brk"></div>
+<h2>3. Détail des déplacements (hors atelier)</h2>${detail}
+<h2>4. Heures par client / chantier</h2>
+${chRows ? `<table><thead><tr><th class="l">Client · chantier</th><th>Heures</th><th>Jours</th><th class="l">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
+<p class="note"><b>Règle de calcul :</b> une journée compte comme déplacement lorsque le technicien passe plus d'une demi-journée (plus de ${fmtH(half)} h) chez un client, ou intervient chez 2 clients ou plus dans la même journée. Le travail uniquement en atelier compte comme journée normale. Journée de référence : ${fmtH(HEURES_JOUR)} h ; jours travaillés arrondis au quart de journée.</p>
+<table class="sig"><tr><td>Établi par :<br>Date :</td><td>Visa du responsable :<br>Date :</td></tr></table>
+</div>`;
+}
+
+// To-do : tri, filtre, compteurs
+const tsMs = (x) => (x && typeof x.toMillis === "function" ? x.toMillis() : 0);
+function todoFilter(list, o) {
+  const q = (o.q || "").trim().toLowerCase();
+  return list.filter((t) => {
+    if (o.tech && o.tech !== "ALL" && !(t.techs || []).includes(o.tech)) return false;
+    if (o.status === "Ouvert" && t.statut === "Terminé") return false;
+    if (o.status === "Terminé" && t.statut !== "Terminé") return false;
+    return !q || [t.titre, t.detail, t.client, t.machine].some((v) => String(v == null ? "" : v).toLowerCase().includes(q));
+  });
+}
+function todoSort(list) {
+  return list.slice().sort((x, y) => {
+    const dx = x.statut === "Terminé", dy = y.statut === "Terminé";
+    if (dx !== dy) return dx ? 1 : -1;
+    if (dx) return tsMs(y.termine_le) - tsMs(x.termine_le);
+    const ux = x.priorite === "Urgente" ? 0 : 1, uy = y.priorite === "Urgente" ? 0 : 1;
+    if (ux !== uy) return ux - uy;
+    const ex = x.echeance || "9999-99-99", ey = y.echeance || "9999-99-99";
+    return ex.localeCompare(ey) || tsMs(y.cree_le) - tsMs(x.cree_le);
+  });
+}
+// </PURE5>
+
+// ---------- To-do list ----------
+let todoList = [];
+let todoTech = ls.get("gmao_todo_tech") || myTech || "ALL";
+let todoStatus = "Ouvert";
+let todoSearch = "";
+
+onSnapshot(collection(db, "taches"), (snap) => {
+  todoList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+  renderTodo(); updateBadges();
+}, onListenError("taches"));
+
+function todoOpenCount() {
+  return todoList.filter((t) => t.statut !== "Terminé" && (!myTech || (t.techs || []).includes(myTech))).length;
+}
+
+function todoCardHTML(t) {
+  const done = t.statut === "Terminé", today = localDateStr();
+  const late = !done && t.echeance && t.echeance < today;
+  const canDel = isAdmin || t.cree_uid === currentUser.uid;
+  const chips = (t.techs || []).map((n) => `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 uppercase">${esc(n)}</span>`).join(" ");
+  const urgent = !done && t.priorite === "Urgente" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 uppercase">Urgente</span>' : "";
+  const due = t.echeance ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded ${late ? "bg-red-100 text-red-700" : "bg-blue-50 text-blue-700"}"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(fmtDate(t.echeance))}${late ? " · en retard" : ""}</span>` : "";
+  const where = t.client ? `<p class="text-xs text-slate-500 mt-1 truncate"><i class="fa-solid fa-building mr-1"></i>${esc(t.client)}${t.machine ? " · " + esc(t.machine) : ""}</p>` : "";
+  const when = tsMs(t.termine_le) ? new Date(tsMs(t.termine_le)).toLocaleDateString("fr-FR") : "";
+  const doneInfo = done ? `<p class="text-[11px] text-green-700 mt-1"><i class="fa-solid fa-check mr-1"></i>Terminée${when ? " le " + esc(when) : ""}${t.termine_par ? " par " + esc(t.termine_par) : ""}</p>` : "";
+  return `<div class="bg-white rounded-xl shadow-sm border ${late ? "border-red-200" : "border-slate-100"} p-4 flex gap-3 ${done ? "opacity-70" : ""}"><button data-act="todo-toggle" data-id="${esc(t.id)}" title="${done ? "Rouvrir" : "Marquer comme terminée"}" class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-300 text-transparent hover:border-green-500 hover:text-green-500"}"><i class="fa-solid fa-check"></i></button><div class="flex-1 min-w-0"><div class="flex items-center gap-2 flex-wrap"><p class="font-bold ${done ? "line-through text-slate-400" : "text-slate-800"} break-words">${esc(t.titre)}</p>${urgent}${due}</div>${t.detail ? `<p class="text-sm text-slate-600 whitespace-pre-line break-words mt-1">${esc(t.detail)}</p>` : ""}${where}<div class="flex flex-wrap gap-1 mt-2">${chips}</div>${doneInfo}</div><div class="shrink-0 flex flex-col gap-1"><button data-act="todo-edit" data-id="${esc(t.id)}" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>${canDel ? `<button data-act="todo-del" data-id="${esc(t.id)}" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : ""}</div></div>`;
+}
+
+function renderTodo() {
+  const box = $("todo-container"); if (!box) return;
+  const pill = (on, attrs, label, n) => `<button ${attrs} class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${on ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${esc(label)} <span class="${on ? "text-blue-100" : "text-slate-400"}">${n}</span></button>`;
+  const openFor = (tech) => todoFilter(todoList, { tech, status: "Ouvert", q: todoSearch }).length;
+  $("todo-techs").innerHTML = pill(todoTech === "ALL", 'data-act="todo-tech" data-tech="ALL"', "Tous", openFor("ALL")) +
+    TECHS.map((n) => pill(todoTech === n, `data-act="todo-tech" data-tech="${esc(n)}"`, n, openFor(n))).join("");
+  const base = { tech: todoTech, q: todoSearch };
+  $("todo-status").innerHTML =
+    pill(todoStatus === "Ouvert", 'data-act="todo-status" data-status="Ouvert"', "Ouvertes", todoFilter(todoList, { ...base, status: "Ouvert" }).length) +
+    pill(todoStatus === "Terminé", 'data-act="todo-status" data-status="Terminé"', "Terminées", todoFilter(todoList, { ...base, status: "Terminé" }).length) +
+    pill(todoStatus === "ALL", 'data-act="todo-status" data-status="ALL"', "Toutes", todoFilter(todoList, { ...base, status: "ALL" }).length);
+  const meSel = $("todo-me");
+  if (meSel && meSel.dataset.ready !== "1") {
+    meSel.innerHTML = '<option value="">— choisir —</option>' + TECHS.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    meSel.dataset.ready = "1";
+  }
+  if (meSel) meSel.value = myTech;
+  const list = todoSort(todoFilter(todoList, { ...base, status: todoStatus }));
+  box.innerHTML = list.length ? list.map(todoCardHTML).join("") : `<p class="text-slate-400 text-sm italic text-center py-10">${todoStatus === "Terminé" ? "Aucune tâche terminée." : "Aucune tâche ouverte. 🎉"}</p>`;
+}
+
+async function toggleTodo(id) {
+  const t = todoList.find((x) => x.id === id); if (!t) return;
+  const done = t.statut === "Terminé";
+  await safe(() => updateDoc(doc(db, "taches", id), done
+    ? { statut: "Ouvert", termine_le: null, termine_par: null }
+    : { statut: "Terminé", termine_le: serverTimestamp(), termine_par: currentUser.email }));
+}
+function deleteTodo(id) {
+  if (!confirm("Supprimer cette tâche ?")) return;
+  return safe(() => deleteDoc(doc(db, "taches", id)));
+}
+
+function openTodoModal(id) {
+  const t = id ? todoList.find((x) => x.id === id) : null;
+  const old = $("todoModal"); if (old) old.remove();
+  const preTechs = t ? t.techs || [] : todoTech !== "ALL" ? [todoTech] : myTech ? [myTech] : [];
+  const fld = "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", lbl = "block text-xs font-bold text-slate-600 mb-1";
+  const ov = document.createElement("div");
+  ov.id = "todoModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
+  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-3 max-h-[92vh] overflow-y-auto"><h3 class="text-lg font-bold text-slate-800">${t ? "Modifier la tâche" : "Nouvelle tâche"}</h3>
+    <div><label class="${lbl}">Tâche</label><input name="titre" required maxlength="160" value="${esc(t ? t.titre : "")}" class="${fld}" placeholder="Ex : commander les consommables XPR300"></div>
+    <div><label class="${lbl}">Détail (facultatif)</label><textarea name="detail" rows="3" class="${fld}">${esc(t ? t.detail || "" : "")}</textarea></div>
+    <div><label class="${lbl}">Technicien(s)</label><div class="grid grid-cols-2 gap-2 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">${TECHS.map((n) => `<label class="flex items-center gap-2"><input type="checkbox" name="ttech" value="${esc(n)}" ${preTechs.includes(n) ? "checked" : ""} class="w-4 h-4 rounded border-slate-300"><span>${esc(n)}</span></label>`).join("")}</div></div>
+    <div class="flex gap-2"><div class="w-1/2"><label class="${lbl}">Client (facultatif)</label><select name="client" class="${fld}"><option value="">—</option>${clientsCache.map((c) => `<option value="${esc(c.nom)}"${t && t.client === c.nom ? " selected" : ""}>${esc(c.nom)}</option>`).join("")}</select></div><div class="w-1/2"><label class="${lbl}">Machine</label><select name="machine" class="${fld}"></select></div></div>
+    <div class="flex gap-2"><div class="w-1/2"><label class="${lbl}">Échéance</label><input type="date" name="echeance" value="${esc(t ? t.echeance || "" : "")}" class="${fld}"></div><div class="w-1/2"><label class="${lbl}">Priorité</label><select name="priorite" class="${fld}"><option value="Normale">Normale</option><option value="Urgente"${t && t.priorite === "Urgente" ? " selected" : ""}>Urgente</option></select></div></div>
+    <div class="flex gap-2 pt-1"><button type="button" data-cancel class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button type="submit" class="flex-1 py-2.5 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer</button></div></form>`;
+  document.body.appendChild(ov);
+  const form = ov.querySelector("form"), clientSel = form.elements.client, machineSel = form.elements.machine;
+  const fillMachines = (nom, selected) => {
+    const ms = (clientsCache.find((c) => c.nom === nom) || { machines: [] }).machines;
+    machineSel.innerHTML = '<option value="">—</option>' + ms.map((m) => `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`).join("");
+  };
+  fillMachines(clientSel.value, t ? t.machine : "");
+  clientSel.addEventListener("change", () => fillMachines(clientSel.value, ""));
+  ov.querySelector("[data-cancel]").addEventListener("click", () => ov.remove());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form), techs = fd.getAll("ttech");
+    if (techs.length === 0) return toast("Choisissez au moins un technicien.", "error");
+    const payload = { titre: String(fd.get("titre")).trim(), detail: String(fd.get("detail") || "").trim(), techs, client: fd.get("client") || "", machine: fd.get("machine") || "", echeance: fd.get("echeance") || "", priorite: fd.get("priorite") || "Normale" };
+    if (!payload.titre) return toast("Indiquez la tâche.", "error");
+    const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
+    try {
+      if (t) await withTimeout(updateDoc(doc(db, "taches", t.id), payload));
+      else await withTimeout(addDoc(collection(db, "taches"), { ...payload, statut: "Ouvert", cree_uid: currentUser.uid, cree_par: currentUser.email, cree_le: serverTimestamp() }));
+      ov.remove(); toast("Tâche enregistrée.", "success");
+    } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); btn.disabled = false; }
+  });
+}
+
+if ($("todo-search")) $("todo-search").addEventListener("input", (e) => { todoSearch = e.target.value; renderTodo(); });
+if ($("todo-me")) $("todo-me").addEventListener("change", (e) => {
+  myTech = e.target.value; ls.set("gmao_my_tech", myTech);
+  if (myTech) { todoTech = myTech; ls.set("gmao_todo_tech", todoTech); }
+  renderTodo(); updateBadges();
+});
+
+// ---------- Présence & chantiers ----------
+let ptMonth = localDateStr().slice(0, 7), ptTab = "presence";
+let ptDocs = {}, ptDocList = [], ptFeries = {}, ptUnsub = null, ptFeriesUnsub = null;
+
+const PT_CLS = { holiday: "bg-violet-100 text-violet-700", missing: "bg-amber-50 text-amber-500", weekend: "bg-slate-100 text-slate-300", empty: "text-slate-300", absent: "bg-red-100 text-red-700", mixed: "bg-orange-100 text-orange-800", full: "bg-green-100 text-green-800", part: "bg-yellow-100 text-yellow-800", over: "bg-blue-100 text-blue-800" };
+const WD = ["D", "L", "M", "M", "J", "V", "S"];
+
+function subscribePointage() {
+  if (ptUnsub) ptUnsub();
+  const days = monthDays(ptMonth);
+  ptUnsub = onSnapshot(query(collection(db, "pointage"), where("date", ">=", days[0]), where("date", "<=", days[days.length - 1])), (snap) => {
+    ptDocList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    ptDocs = {}; ptDocList.forEach((d) => { ptDocs[`${d.date}__${d.tech}`] = d; });
+    renderPointage();
+  }, onListenError("pointage"));
+  renderPointage();
+}
+function loadPointage() {
+  if (!ptFeriesUnsub) {
+    ptFeriesUnsub = onSnapshot(collection(db, "feries"), (snap) => {
+      ptFeries = {}; snap.forEach((d) => { const x = d.data(); ptFeries[x.date || d.id] = x; }); renderPointage();
+    }, onListenError("feries"));
+  }
+  if (!ptUnsub) subscribePointage(); else renderPointage();
+}
+
+function presenceHTML(techs, days, docs, feries, today) {
+  const head = days.map((ds) => {
+    const d = parseLocal(ds), hol = feries[ds];
+    const cls = hol ? "bg-violet-100 text-violet-700" : isWeekend(ds) ? "bg-slate-100 text-slate-400" : "bg-slate-50 text-slate-600";
+    return `<th class="p-0"><button data-act="pt-holiday" data-date="${ds}" class="w-9 h-10 font-bold text-[11px] ${cls}${ds === today ? " ring-2 ring-inset ring-brand-500" : ""}" title="${esc(hol ? hol.libelle || "Jour férié" : "")}">${d.getDate()}<br><span class="text-[9px] font-semibold">${WD[d.getDay()]}</span></button></th>`;
+  }).join("");
+  const body = techs.map((tech) => {
+    const s = techSummary(tech, days, docs, feries, today);
+    const cells = days.map((ds) => {
+      const c = cellInfo(docs[`${ds}__${tech}`], feries[ds], ds, today);
+      return `<td class="p-0"><button data-act="pt-cell" data-tech="${esc(tech)}" data-date="${ds}" class="w-9 h-9 text-[11px] font-bold ${PT_CLS[c.cls]}" title="${esc(c.title)}">${esc(c.text)}${c.depl ? '<sup class="text-[8px] text-violet-700">D</sup>' : ""}</button></td>`;
+    }).join("");
+    const absTitle = Object.entries(s.motifs).map(([m, h]) => `${m} : ${fmtH(h)} h`).join("\n");
+    return `<tr class="border-t border-slate-100"><th class="sticky left-0 z-10 bg-white text-left px-3 py-2 font-bold text-slate-700 whitespace-nowrap">${esc(tech)}</th>${cells}<td class="px-3 text-center font-bold text-slate-800 whitespace-nowrap">${fmtH(s.worked)} h</td><td class="px-3 text-center whitespace-nowrap ${s.deplacements ? "text-violet-700 font-bold" : "text-slate-300"}" title="Jours avec déplacement (panier)">${s.deplacements || "·"}</td><td class="px-3 text-center text-red-700 whitespace-nowrap" title="${esc(absTitle)}">${s.abs ? fmtH(q4(s.abs / HEURES_JOUR)) + " j" : "·"}</td><td class="px-3 text-center whitespace-nowrap ${s.missing ? "text-amber-600 font-bold" : "text-slate-300"}">${s.missing || "·"}</td></tr>`;
+  }).join("");
+  const foot = days.map((ds) => {
+    const tot = techs.reduce((n, tech) => n + dayTotals((docs[`${ds}__${tech}`] || {}).entrees).worked, 0);
+    return `<td class="text-center text-[10px] font-bold text-slate-500 py-2">${tot ? fmtH(tot) : ""}</td>`;
+  }).join("");
+  const legend = [["full", "Journée complète"], ["part", "Journée partielle"], ["over", "Heures sup."], ["mixed", "Travail + absence"], ["absent", "Absence"], ["holiday", "Jour férié"], ["missing", "À compléter"]]
+    .map(([k, l]) => `<span class="inline-flex items-center gap-1 text-[11px] text-slate-600"><span class="inline-block w-4 h-4 rounded ${PT_CLS[k]} border border-slate-200"></span>${l}</span>`).join(" ")
+    + ' <span class="inline-flex items-center gap-1 text-[11px] text-slate-600"><b class="text-violet-700">D</b> Déplacement (panier)</span>';
+  return `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto custom-scroll"><table class="text-xs border-collapse min-w-full"><thead><tr><th class="sticky left-0 z-10 bg-slate-50 text-left px-3 py-2 text-slate-500">Technicien</th>${head}<th class="px-3 text-slate-500 whitespace-nowrap">Total</th><th class="px-3 text-violet-700 whitespace-nowrap">Dépl.</th><th class="px-3 text-slate-500 whitespace-nowrap">Absences</th><th class="px-3 text-slate-500 whitespace-nowrap">À compléter</th></tr></thead><tbody>${body}</tbody><tfoot><tr class="border-t-2 border-slate-200"><th class="sticky left-0 bg-slate-50 text-left px-3 py-2 text-slate-500">Total jour (h)</th>${foot}<td></td><td></td><td></td><td></td></tr></tfoot></table></div><div class="flex flex-wrap gap-x-4 gap-y-2 mt-3 px-1">${legend}</div><p class="text-xs text-slate-500 mt-2 px-1"><b class="text-violet-700">Déplacement</b> (panier) : plus d'une demi-journée (plus de ${fmtH(HEURES_JOUR / 2)} h) chez un client, ou 2 clients ou plus dans la journée. L'atelier seul compte comme journée normale.</p><p class="text-xs text-slate-400 mt-1 px-1">Touchez une case pour saisir la journée d'un technicien. L'administrateur touche l'en-tête d'un jour pour le marquer férié.</p>`;
+}
+
+function chantiersHTML(list) {
+  const rows = chantierSummary(list);
+  if (!rows.length) return '<p class="text-slate-400 text-sm italic text-center py-10">Aucune heure de chantier saisie ce mois-ci.</p>';
+  const total = rows.reduce((n, r) => n + r.total, 0);
+  return `<p class="text-sm text-slate-500 mb-3">${rows.length} chantier(s) · <b>${fmtH(total)} h</b> au total</p><div class="space-y-3">${rows.map((r) => `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4"><div class="flex items-start justify-between gap-3"><p class="font-bold text-slate-800 break-words">${esc(r.label)}</p><span class="shrink-0 text-lg font-bold text-brand-600">${fmtH(r.total)} h</span></div><p class="text-xs text-slate-500 mt-1">${r.days} jour(s) d'intervention</p><div class="flex flex-wrap gap-1 mt-2">${Object.entries(r.byTech).sort((x, y) => y[1] - x[1]).map(([n, h]) => `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${esc(n)} ${fmtH(h)} h</span>`).join("")}</div></div>`).join("")}</div>`;
+}
+
+function renderPointage() {
+  const box = $("pt-container"); if (!box) return;
+  const [y, m] = ptMonth.split("-").map(Number);
+  if ($("pt-month")) $("pt-month").textContent = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  if ($("pt-tabs")) $("pt-tabs").innerHTML = [["presence", "Présence"], ["chantiers", "Chantiers"]].map(([k, l]) =>
+    `<button data-act="pt-tab" data-tab="${k}" class="px-4 py-1.5 rounded-full text-xs font-bold border ${ptTab === k ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${l}</button>`).join("");
+  box.innerHTML = ptTab === "chantiers" ? chantiersHTML(ptDocList) : presenceHTML(TECHS, monthDays(ptMonth), ptDocs, ptFeries, localDateStr());
+}
+
+function openDayModal(tech, ds) {
+  const old = $("ptDayModal"); if (old) old.remove();
+  const ex = ptDocs[`${ds}__${tech}`], hol = ptFeries[ds];
+  const toRow = (e) => e.type === "absence" ? { type: "absence", motif: e.motif || "Congé payé", heures: e.heures }
+    : isAtelierEntry(e) ? { type: "atelier", heures: e.heures }
+    : { type: "chantier", client: clientOf(e), detail: e.detail != null ? e.detail : String(e.chantier || "").split(" · ").slice(1).join(" · "), heures: e.heures };
+  let rows = ex && Array.isArray(ex.entrees) ? ex.entrees.map(toRow) : [];
+  const fld = "px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", half = HEURES_JOUR / 2;
+  const machinesOf = (nom) => ((clientsCache.find((c) => c.nom.toLowerCase() === String(nom || "").trim().toLowerCase()) || { machines: [] }).machines || []).map((mm) => `<option value="${esc(mm)}"></option>`).join("");
+  const ov = document.createElement("div");
+  ov.id = "ptDayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
+  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : ""}</p></div>
+    <div id="ptRows" class="p-4 overflow-y-auto space-y-3 flex-1"></div>
+    <datalist id="ptClients">${clientsCache.map((c) => `<option value="${esc(c.nom)}"></option>`).join("")}</datalist>
+    <div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg">+ Absence</button></div>
+    <p id="ptTotal" class="px-5 text-xs font-bold text-slate-600"></p><p id="ptDepl" class="px-5 pb-2 text-xs font-bold"></p>
+    <div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button data-pt="save" class="flex-1 py-2.5 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer</button></div></div>`;
+  document.body.appendChild(ov);
+
+  const asEntries = () => rows.filter((r) => Number(r.heures) > 0).map((r) =>
+    r.type === "absence" ? { type: "absence", motif: r.motif, heures: Number(r.heures) }
+    : r.type === "atelier" ? { type: "atelier", heures: Number(r.heures) }
+    : { type: "chantier", client: String(r.client || "").trim(), heures: Number(r.heures) });
+  const updateTotal = () => {
+    const ent = asEntries(), t = dayTotals(ent), tot = t.worked + t.abs, di = deplacementInfo(ent);
+    const el = $("ptTotal");
+    el.className = "px-5 text-xs font-bold " + (tot > 24 ? "text-red-600" : tot > 12 ? "text-amber-600" : "text-slate-600");
+    el.textContent = rows.length ? `Total : ${fmtH(t.worked)} h travaillées` + (t.abs ? ` + ${fmtH(t.abs)} h d'absence` : "") + (tot > 12 ? "  (vérifiez : journée très longue)" : "") : "Ajoutez une ligne : chez un client, atelier ou absence.";
+    const d = $("ptDepl");
+    if (t.worked > 0) { d.className = "px-5 pb-2 text-xs font-bold " + (di.deplacement ? "text-violet-700" : "text-slate-500"); d.textContent = di.deplacement ? `Déplacement (panier) : OUI, ${di.reason}` : "Déplacement : non, journée normale"; }
+    else { d.textContent = ""; }
+  };
+  const remaining = () => { const t = dayTotals(asEntries()); return Math.max(0.5, HEURES_JOUR - t.worked - t.abs); };
+  const drawRows = () => {
+    $("ptRows").innerHTML = rows.map((r, i) => {
+      const sel = `<select data-f="type" class="${fld} w-1/3"><option value="chantier"${r.type === "chantier" ? " selected" : ""}>Client</option><option value="atelier"${r.type === "atelier" ? " selected" : ""}>Atelier</option><option value="absence"${r.type === "absence" ? " selected" : ""}>Absence</option></select>`;
+      let middle = "", extra = "";
+      if (r.type === "absence") middle = `<select data-f="motif" class="${fld} flex-1">${ABSENCE_MOTIFS.map((mo) => `<option${(r.motif || "Congé payé") === mo ? " selected" : ""}>${esc(mo)}</option>`).join("")}</select>`;
+      else if (r.type === "atelier") middle = '<span class="flex-1 text-sm text-slate-500 py-2">Atelier : journée normale</span>';
+      else {
+        middle = `<input data-f="client" list="ptClients" placeholder="Nom du client" value="${esc(r.client || "")}" class="${fld} flex-1 min-w-0">`;
+        extra = `<input data-f="detail" list="ptDet${i}" placeholder="Machine / chantier (facultatif)" value="${esc(r.detail || "")}" class="${fld} w-full"><datalist id="ptDet${i}">${machinesOf(r.client)}</datalist>`;
+      }
+      return `<div class="border border-slate-200 rounded-xl p-3 space-y-2" data-i="${i}"><div class="flex gap-2">${sel}${middle}</div>${extra}<div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600">Heures</label><input data-f="heures" type="number" min="0" max="24" step="0.5" value="${esc(r.heures)}" class="${fld} w-24"><span class="text-xs text-slate-400">½ journée = ${half} h</span><button data-pt="rm" class="ml-auto text-red-500 text-xs font-bold">Retirer</button></div></div>`;
+    }).join("");
+    updateTotal();
+  };
+  drawRows();
+
+  ov.addEventListener("input", (e) => {
+    const row = e.target.closest("[data-i]"), f = e.target.dataset && e.target.dataset.f;
+    if (!row || !f) return;
+    const i = Number(row.dataset.i);
+    if (f === "heures") rows[i].heures = e.target.value === "" ? "" : parseFloat(e.target.value);
+    else rows[i][f] = e.target.value;
+    if (f === "type") {
+      const v = e.target.value;
+      if (v === "absence") rows[i].motif = rows[i].motif || "Congé payé";
+      if (v === "chantier") { rows[i].client = rows[i].client || ""; rows[i].detail = rows[i].detail || ""; }
+      drawRows();
+    } else {
+      if (f === "client") { const dl = row.querySelector("datalist"); if (dl) dl.innerHTML = machinesOf(e.target.value); }
+      updateTotal();
+    }
+  });
+  ov.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-pt]"); if (!b) return;
+    const act = b.dataset.pt;
+    if (act === "cancel") return ov.remove();
+    if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", heures: remaining() }); return drawRows(); }
+    if (act === "add-atelier") { rows.push({ type: "atelier", heures: remaining() }); return drawRows(); }
+    if (act === "add-abs") { rows.push({ type: "absence", motif: "Congé payé", heures: remaining() }); return drawRows(); }
+    if (act === "rm") { rows.splice(Number(b.closest("[data-i]").dataset.i), 1); return drawRows(); }
+    if (act === "save") {
+      const cleaned = [], unknown = new Set();
+      for (const r of rows) {
+        const h = Number(r.heures);
+        if (!(h > 0)) continue;
+        if (r.type === "absence") cleaned.push({ type: "absence", motif: r.motif || "Congé payé", heures: h });
+        else if (r.type === "atelier") cleaned.push({ type: "atelier", heures: h });
+        else {
+          const typed = String(r.client || "").trim();
+          if (!typed) return toast("Indiquez le nom du client de chaque ligne « Client ».", "error");
+          const known = clientsCache.find((c) => c.nom.toLowerCase() === typed.toLowerCase());
+          const client = known ? known.nom : typed;
+          if (!known) unknown.add(typed);
+          const detail = String(r.detail || "").trim();
+          cleaned.push({ type: "chantier", client, detail, chantier: detail ? `${client} · ${detail}` : client, heures: h });
+        }
+      }
+      const tot = cleaned.reduce((n, x) => n + x.heures, 0);
+      if (tot > 24) return toast("Plus de 24 h sur la même journée : vérifiez les heures.", "error");
+      if (tot > 12 && !confirm(`${fmtH(tot)} h sur la même journée. Confirmer ?`)) return;
+      if (unknown.size && !confirm(`Client absent du parc : ${[...unknown].join(", ")}.\n\nUne orthographe différente serait comptée comme un autre client (donc un déplacement). Enregistrer tel quel ?`)) return;
+      b.disabled = true;
+      try {
+        await withTimeout(setDoc(doc(db, "pointage", recurrenceId(ds, tech)), { date: ds, tech, entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email }));
+        ov.remove(); toast("Journée enregistrée.", "success");
+      } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); b.disabled = false; }
+    }
+  });
+}
+
+function openHolidayModal(ds) {
+  const old = $("ptHolidayModal"); if (old) old.remove();
+  const hol = ptFeries[ds];
+  const ov = document.createElement("div");
+  ov.id = "ptHolidayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
+  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-3"><h3 class="text-lg font-bold text-slate-800">Jour férié</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}</p><input name="libelle" required maxlength="80" value="${esc(hol ? hol.libelle || "" : "")}" placeholder="Ex : Fête du Travail" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"><div class="flex gap-2 pt-1"><button type="button" data-cancel class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button>${hol ? '<button type="button" data-remove class="flex-1 py-2.5 bg-red-50 text-red-600 rounded-xl text-sm font-bold">Retirer</button>' : ""}<button type="submit" class="flex-1 py-2.5 bg-violet-600 text-white rounded-xl text-sm font-bold">${hol ? "Modifier" : "Marquer férié"}</button></div></form>`;
+  document.body.appendChild(ov);
+  ov.querySelector("[data-cancel]").addEventListener("click", () => ov.remove());
+  const rm = ov.querySelector("[data-remove]");
+  if (rm) rm.addEventListener("click", async () => { await safe(() => deleteDoc(doc(db, "feries", ds)), "Jour férié retiré."); ov.remove(); });
+  ov.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const libelle = String(new FormData(e.target).get("libelle")).trim(); if (!libelle) return;
+    await safe(() => setDoc(doc(db, "feries", ds), { date: ds, libelle }), "Jour férié enregistré.");
+    ov.remove();
+  });
+}
+
+// PDF du mois : on remplit la zone d'impression dédiée, puis la boîte d'impression permet « Enregistrer au format PDF »
+function exportPointagePdf() {
+  const days = monthDays(ptMonth), today = localDateStr();
+  const missing = TECHS.map((t) => [t, techSummary(t, days, ptDocs, ptFeries, today).missing]).filter((x) => x[1] > 0);
+  if (missing.length && !confirm("Des jours ouvrés restent à compléter :\n" + missing.map((x) => `• ${x[0]} : ${x[1]} jour(s)`).join("\n") + "\n\nExporter le PDF quand même ?")) return;
+  const host = $("print-report"); if (!host) return;
+  host.innerHTML = reportHTML({ ym: ptMonth, techs: TECHS, days, docs: ptDocs, feries: ptFeries, list: ptDocList, today });
+  const title = document.title;
+  document.title = `Presence_${ptMonth}`;
+  document.body.classList.add("print-report-mode");
+  window.addEventListener("afterprint", () => { document.body.classList.remove("print-report-mode"); document.title = title; host.innerHTML = ""; }, { once: true });
+  setTimeout(() => window.print(), 300);
+}
+
+function exportPointage() {
+  const csv = pointageCsv(ptDocList, ptFeries, ptMonth);
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = `pointage-${ptMonth}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
 
 // ---------------------------------------------------------------------
 // ÉCOUTEURS DÉLÉGUÉS (remplacent tous les onclick/onsubmit inline dynamiques)
@@ -1515,6 +2041,20 @@ document.addEventListener("click", (e) => {
     case "zone-hist": historiqueFilter = el.dataset.client || ""; if ($("historiqueSearch")) $("historiqueSearch").value = historiqueFilter; renderHistorique(); return showView("historique");
     case "goto": return showView(el.dataset.view);
     case "hist-type": historiqueType = el.dataset.type; return renderHistorique();
+    case "todo-new": return openTodoModal(null);
+    case "todo-edit": return openTodoModal(id);
+    case "todo-toggle": return toggleTodo(id);
+    case "todo-del": return deleteTodo(id);
+    case "todo-tech": todoTech = el.dataset.tech; ls.set("gmao_todo_tech", todoTech); return renderTodo();
+    case "todo-status": todoStatus = el.dataset.status; return renderTodo();
+    case "pt-prev": ptMonth = shiftMonth(ptMonth, -1); return subscribePointage();
+    case "pt-next": ptMonth = shiftMonth(ptMonth, 1); return subscribePointage();
+    case "pt-today": ptMonth = localDateStr().slice(0, 7); return subscribePointage();
+    case "pt-tab": ptTab = el.dataset.tab; return renderPointage();
+    case "pt-cell": return openDayModal(el.dataset.tech, el.dataset.date);
+    case "pt-holiday": return isAdmin ? openHolidayModal(el.dataset.date) : toast("Seul l'administrateur marque les jours fériés.");
+    case "pt-export": return exportPointage();
+    case "pt-pdf": return exportPointagePdf();
     case "del-piece":
       tempKitPieces = tempKitPieces.filter((p) => !(p.ref === ref && p.nom === nom));
       return afficherPiecesKitTemp();

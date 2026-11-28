@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#1e3a8a">
     <title>GMAO pro A2CIM - Tableau de bord</title>
 
-    <link rel="stylesheet" href="style.css?v=46">
+    <link rel="stylesheet" href="style.css?v=48">
     <link rel="manifest" href="manifest.json">
 
     <script src="https://cdn.tailwindcss.com"></script>
@@ -40,6 +40,7 @@
         .custom-scroll::-webkit-scrollbar-thumb:hover { background-color: #94a3b8; }
 
         .print-only { display: none; }
+        .print-report { display: none; }
         @media print {
             @page { size: A4; margin: 5mm; }
             body { background: white !important; font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: black; }
@@ -76,6 +77,12 @@
             .print-only.print-flow .travaux-box { display: block !important; flex-grow: 0 !important; }
             .print-only.print-flow .footer-section { page-break-inside: avoid; break-inside: avoid; margin-top: 15px; }
             .print-only.print-flow .main-table tr { page-break-inside: avoid; }
+            /* Rapport mensuel de présence : A4 paysage */
+            @page report { size: A4 landscape; margin: 8mm; }
+            body.print-report-mode { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+            body.print-report-mode > .flex-1, body.print-report-mode > .fixed { display: none !important; }
+            body.print-report-mode .print-only { display: none !important; }
+            body.print-report-mode .print-report { display: block !important; }
         }
     </style>
 </head>
@@ -113,6 +120,8 @@
             <a href="#" data-view="docs" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-book-open w-6 text-center"></i><span class="font-medium">Base Doc.</span></a>
             <a href="#" data-view="fiches" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-clipboard-list w-6 text-center"></i><span class="font-medium">Fiches Interv.</span></a>
             <a href="#" data-view="historique" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-box-archive w-6 text-center"></i><span class="font-medium">Historique</span></a>
+            <a href="#" data-view="todo" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-list-check w-6 text-center"></i><span class="font-medium">To-do List</span><span data-badge="todo" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
+            <a href="#" data-view="pointage" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-user-clock w-6 text-center"></i><span class="font-medium">Présence & Chantiers</span></a>
         </nav>
     </aside>
 
@@ -290,6 +299,40 @@
                 <div id="docs-container" class="pb-24"></div>
             </div>
 
+            <div id="view-todo" class="app-view hidden flex-col w-full max-w-5xl mx-auto">
+                <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-list-check text-brand-500 mr-2"></i> To-do List</h2>
+                        <button type="button" data-act="todo-new" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouvelle tâche</button>
+                    </div>
+                    <div class="flex flex-wrap gap-3 mt-4 items-center">
+                        <input type="search" id="todo-search" placeholder="Rechercher une tâche, un client, une machine..." class="flex-1 min-w-[12rem] px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500">
+                        <label class="text-xs font-bold text-slate-500 flex items-center gap-2">Je suis <select id="todo-me" class="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white font-normal"></select></label>
+                    </div>
+                </header>
+                <div id="todo-techs" class="flex gap-2 overflow-x-auto pb-2 mb-2 custom-scroll"></div>
+                <div id="todo-status" class="flex gap-2 mb-4 overflow-x-auto"></div>
+                <div id="todo-container" class="space-y-3 pb-24"></div>
+            </div>
+
+            <div id="view-pointage" class="app-view hidden flex-col w-full max-w-7xl mx-auto">
+                <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-user-clock text-brand-500 mr-2"></i> Présence & Chantiers</h2>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" data-act="pt-prev" class="w-9 h-9 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold" aria-label="Mois précédent"><i class="fa-solid fa-chevron-left"></i></button>
+                            <span id="pt-month" class="font-bold text-slate-800 capitalize min-w-[8rem] text-center"></span>
+                            <button type="button" data-act="pt-next" class="w-9 h-9 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold" aria-label="Mois suivant"><i class="fa-solid fa-chevron-right"></i></button>
+                            <button type="button" data-act="pt-today" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">Aujourd'hui</button>
+                            <button type="button" data-act="pt-export" class="px-3 py-2 bg-green-100 hover:bg-green-200 text-green-800 text-xs font-bold rounded-xl"><i class="fa-solid fa-file-csv mr-1"></i> CSV</button>
+                            <button type="button" data-act="pt-pdf" class="px-3 py-2 bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold rounded-xl"><i class="fa-solid fa-file-pdf mr-1"></i> PDF du mois</button>
+                        </div>
+                    </div>
+                    <div id="pt-tabs" class="flex gap-2 mt-4"></div>
+                </header>
+                <div id="pt-container" class="pb-24"></div>
+            </div>
+
             <button id="addInterventionBtn" class="fixed bottom-20 md:bottom-8 right-4 md:right-8 w-14 h-14 bg-brand-500 hover:bg-brand-600 text-white rounded-full shadow-lg flex items-center justify-center text-2xl z-40 transition-all duration-300 scale-100"><i class="fa-solid fa-plus"></i></button>
         </main>
     </div>
@@ -355,6 +398,8 @@
         <a href="#" data-view="docs" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-book-open text-lg mb-1"></i><span class="text-[9px] font-medium">Docs</span></a>
         <a href="#" data-view="fiches" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-clipboard-list text-lg mb-1"></i><span class="text-[9px] font-medium">Fiches</span></a>
         <a href="#" data-view="historique" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-box-archive text-lg mb-1"></i><span class="text-[9px] font-medium">Archives</span></a>
+        <a href="#" data-view="todo" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-list-check text-lg mb-1"></i><span class="text-[9px] font-medium">To-do</span><span data-badge="todo" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
+        <a href="#" data-view="pointage" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-user-clock text-lg mb-1"></i><span class="text-[9px] font-medium">Présence</span></a>
     </nav>
 
     <!-- ================= DOCUMENT PDF A IMPRIMER ================= -->
@@ -383,6 +428,8 @@
         </div>
     </div>
 
-    <script type="module" src="app.js?v=46"></script>
+    <div id="print-report" class="print-report"></div>
+
+    <script type="module" src="app.js?v=48"></script>
 </body>
 </html>

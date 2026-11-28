@@ -60,6 +60,17 @@ service cloud.firestore {
         && validStatut(request.resource.data)
         && validType(request.resource.data);
       allow delete: if isAdmin();
+
+      // Journal des passages d'un dossier multi-jours : saisie par toute l'équipe, suppression par l'admin ou l'auteur
+      match /passages/{pid} {
+        allow read: if isActive();
+        allow create, update: if isActive()
+          && request.resource.data.date is string
+          && request.resource.data.tech is string
+          && request.resource.data.travaux is string
+          && request.resource.data.qte is number;
+        allow delete: if isAdmin() || (isActive() && resource.data.get('uid', '') == request.auth.uid);
+      }
     }
 
     // ---------- Historique des fiches : modifiable par admin/auteur, jamais supprimable ----------
@@ -75,6 +86,40 @@ service cloud.firestore {
         && request.resource.data.get('timestamp_creation', null) == resource.data.get('timestamp_creation', null)
         && request.resource.data.numero_fisav is string;
       allow delete: if false;
+    }
+
+    // ---------- To-do list par technicien ----------
+    match /taches/{id} {
+      allow read: if isActive();
+      allow create: if isActive()
+        && request.resource.data.titre is string && request.resource.data.titre.size() > 0
+        && request.resource.data.techs is list
+        && request.resource.data.statut in ['Ouvert', 'Terminé']
+        && request.resource.data.cree_uid == request.auth.uid;
+      allow update: if isActive()
+        && request.resource.data.statut in ['Ouvert', 'Terminé']
+        && request.resource.data.get('cree_uid', '') == resource.data.get('cree_uid', '');
+      allow delete: if isAdmin() || (isActive() && resource.data.get('cree_uid', '') == request.auth.uid);
+    }
+
+    // ---------- Présence et chantiers : un document par technicien et par jour ----------
+    match /pointage/{id} {
+      allow read: if isActive();
+      allow create, update: if isActive()
+        && request.resource.data.date is string
+        && request.resource.data.tech is string
+        && request.resource.data.entrees is list
+        && request.resource.data.entrees.size() <= 12;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Jours fériés (marqués par l'administrateur) ----------
+    match /feries/{id} {
+      allow read: if isActive();
+      allow create, update: if isAdmin()
+        && request.resource.data.date is string
+        && request.resource.data.libelle is string;
+      allow delete: if isAdmin();
     }
 
     // ---------- Tout le reste est interdit ----------
