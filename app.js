@@ -927,7 +927,20 @@ navLinks.forEach((link) => link.addEventListener("click", (e) => { e.preventDefa
 // FICHE D'INTERVENTION (SAISIE, OCR, IMPRESSION)
 // ---------------------------------------------------------------------
 function techRowHTML(name = "", qty = 1, unit = "Heure(s)") {
-  return `<div class="flex items-center gap-3 mb-2 tech-row"><input type="text" class="tech-name w-1/2 p-2 border border-slate-300 rounded-lg text-sm bg-white font-bold" placeholder="Nom" value="${esc(name)}"><input type="number" class="tech-qty-val w-1/4 p-2 border border-slate-300 rounded-lg text-sm bg-white" placeholder="Qté" value="${esc(qty)}" step="0.5" min="0"><select class="tech-qty-unit w-1/4 p-2 border border-slate-300 rounded-lg text-sm bg-white"><option value="Heure(s)"${unit === "Heure(s)" ? " selected" : ""}>Heure(s)</option><option value="Jour(s)"${unit === "Jour(s)" ? " selected" : ""}>Jour(s)</option></select><button type="button" data-act="rm-tech" class="text-red-500 hover:text-red-700 font-bold px-2">X</button></div>`;
+  const list = typeof TECHS !== "undefined" && TECHS.length ? TECHS : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
+  const cleanName = String(name || "").trim();
+  const matched = list.find((t) => t.toLowerCase() === cleanName.toLowerCase()) || cleanName;
+  const opts = ['<option value="">— Technicien —</option>']
+    .concat(list.map((t) => `<option value="${esc(t)}"${matched === t ? " selected" : ""}>${esc(t)}</option>`));
+  if (matched && !list.includes(matched)) opts.push(`<option value="${esc(matched)}" selected>${esc(matched)}</option>`);
+  return `<div class="flex items-center gap-3 mb-2 tech-row"><select class="tech-name w-1/2 p-2 border border-slate-300 rounded-lg text-sm bg-white font-bold">${opts.join("")}</select><input type="number" class="tech-qty-val w-1/4 p-2 border border-slate-300 rounded-lg text-sm bg-white" placeholder="Qté" value="${esc(qty)}" step="0.5" min="0"><select class="tech-qty-unit w-1/4 p-2 border border-slate-300 rounded-lg text-sm bg-white"><option value="Heure(s)"${unit === "Heure(s)" ? " selected" : ""}>Heure(s)</option><option value="Jour(s)"${unit === "Jour(s)" ? " selected" : ""}>Jour(s)</option></select><button type="button" data-act="rm-tech" class="text-red-500 hover:text-red-700 font-bold px-2">X</button></div>`;
+}
+const FORFAIT_NOMS = { DEPAN: "SAV-Depannage", INSTALL: "SAV-Installation", PREV: "SAV-Préventif" };
+if ($("input_forfait_ref")) {
+  $("input_forfait_ref").addEventListener("change", (e) => {
+    const nom = FORFAIT_NOMS[e.target.value];
+    if (nom && $("input_forfait_nom")) $("input_forfait_nom").value = nom;
+  });
 }
 // insertAdjacentHTML : ne perd plus les valeurs déjà saisies (l'ancien innerHTML += les effaçait)
 window.addFicheTechnician = function () { $("fiche-tech-list").insertAdjacentHTML("beforeend", techRowHTML()); };
@@ -1174,7 +1187,8 @@ function openFiche(id) {
   $("input_date").value = h.date_intervention || localDateStr();
   $("input_date_tirage").value = dT || localDateStr(); $("input_heure_tirage").value = hT || "";
   if ($("input_date_validite")) $("input_date_validite").value = h.date_validite || dT || h.date_intervention || localDateStr();
-  $("input_forfait_ref").value = h.forfait_ref || (preventif ? "PREV" : isInstall ? "INSTALL" : "DEPAN");
+  const rawRef = h.forfait_ref === "INST" ? "INSTALL" : h.forfait_ref;
+  $("input_forfait_ref").value = rawRef || (preventif ? "PREV" : isInstall ? "INSTALL" : "DEPAN");
   $("input_forfait_nom").value = h.forfait_nom || (preventif ? "SAV-Préventif" : isInstall ? "SAV-Installation" : "SAV-Depannage");
   $("input_forfait_diag").value = diag;
   $("input_travaux").value = h.travaux_realises || "";

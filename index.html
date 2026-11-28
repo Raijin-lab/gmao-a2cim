@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#1e3a8a">
     <title>GMAO pro A2CIM - Tableau de bord</title>
 
-    <link rel="stylesheet" href="style.css?v=55">
+    <link rel="stylesheet" href="style.css?v=56">
     <link rel="manifest" href="manifest.json">
 
-    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=zCmuBQf3FJtw7qAwvkTVtsMIAze8iiFyVaAmrZ3YXNykwBU6pZlZnYDe6X9JEdkLkC4i3r42FEQtxZ5p5SBgBnRPEydNGkvxoGtwV17r-ZJEJL6Ae5yx7qMSxk7ypgfepeNajoRNped8oU9R_R6c5fpP3So60bgZG3csCQeFrvFQAc3PMGS98P2xh-frSbPeIC4BqJb-WQ_ruQathMDzdWSCM2uvg8t6Hp7GQBJKMqHsAqAinbOaXoQiPMsx3jqS5e1BXBHxLOffuQKtPaWrjyrxzBIwAabQxzu6dBg-9U_knhw1xhZuQ9v1a06CV4iB" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pBeU1ESXhZelUxT1RVMk1tUTJOalV6TURBd05qWXhOV1UzTkRJNE1HRXhaVEF6Wm1Jd01UVXpORGt5TXpKa1pHWVNDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1NS5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
+    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=lgB-bNfTVnRPDuMMpysrdmaqdwsiHWKNImSqNJ0879vBmv62d9TDv08_IxTSRwJcv_Xzjm377KYG5yP38lRNSnNrBr8uxJCn8q_YcQHTDAE25iqGSFb6rodeFvIjpNow58SvcOdQIrx7kK6N_TlnjtE5nlRrl9xd2zdpzCsNvCf36kLAGzLkIIsY45v3L9ZlE3RXaUw41QsDU-xXEZ_sZWZMYxbCvXdW9sFBbYuE8LsenYdjxOWbQTx6j2ZiOZ4upE1NLFE1-Gs7uUognb0_GcyYb0pMHgD6j-LdhuKClsN1sxQh0pI6QfUJu7LAGnVG" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pCalpHWTNOMkV6WVdNM1pqZzFNak5tTURBd05qWXhOV1ZoTTJKak1tVXlOekF6Wm1Jd05qbGtOalV5WXpRek9EQVNDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1Ni5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Allura&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'></script>
@@ -260,7 +260,14 @@
                     <div class="bg-slate-50 p-5 rounded-xl border border-slate-200 mb-6">
                         <label class="block text-sm font-bold text-slate-800 mb-3">Diagnostic & Forfait</label>
                         <div class="flex gap-4 mb-3">
-                            <div class="w-1/3"><span class="text-xs text-slate-500">FHSAV-</span><input type="text" id="input_forfait_ref" value="DEPAN" class="w-full p-2 border border-slate-300 rounded-lg text-sm font-medium bg-white"></div>
+                            <div class="w-1/3">
+                                <span class="text-xs text-slate-500">Type (FHSAV-)</span>
+                                <select id="input_forfait_ref" class="w-full p-2 border border-slate-300 rounded-lg text-sm font-bold bg-white">
+                                    <option value="DEPAN">DEPAN (Curatif)</option>
+                                    <option value="INSTALL">INSTALL (Installation)</option>
+                                    <option value="PREV">PREV (Préventif)</option>
+                                </select>
+                            </div>
                             <div class="w-2/3"><span class="text-xs text-slate-500">Intitulé Forfait</span><input type="text" id="input_forfait_nom" value="SAV-Depannage" class="w-full p-2 border border-slate-300 rounded-lg text-sm font-medium bg-white"></div>
                         </div>
                         <div><span class="text-xs text-slate-500">Ligne de diagnostic</span><input type="text" id="input_forfait_diag" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white" placeholder="Ex: Remplacement des consommables"></div>
@@ -445,6 +452,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <script type="module" src="app.js?v=55"></script>
+    <script type="module" src="app.js?v=56"></script>
 </body>
 </html>
