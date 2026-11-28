@@ -693,10 +693,13 @@ function ouvrirModalGroupe(groupKey) {
   const g = groupedInterventionsGlobal[groupKey]; if (!g) return;
   $("groupModalTitle").textContent = `Machines - ${g.client}`;
   $("groupModalSub").textContent = `${g.dateAffichee} | ${g.type}`;
-  let html = '<div class="space-y-2 mb-4">' + g.machines.map((m) => m.statut === "Terminé"
-    ? `<div class="flex justify-between items-center p-3 border border-slate-100 rounded-lg bg-green-50"><div><p class="font-bold text-slate-800">${esc(m.machine)}</p><p class="text-xs text-green-600 mt-1 font-bold"><i class="fa-solid fa-check mr-1"></i> Achevé par ${esc(m.technicien)}</p></div></div>`
-    : `<div data-act="open-intv" data-id="${esc(m.id)}" class="flex justify-between items-center p-3 border border-slate-100 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors"><div><p class="font-bold text-slate-800">${esc(m.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-user-gear mr-1"></i> ${esc(m.technicien)}</p></div><i class="fa-solid fa-chevron-right text-slate-300"></i></div>`
-  ).join("") + "</div>";
+  let html = '<div class="space-y-2 mb-4">' + g.machines.map((m) => {
+    const affTag = m.affaire ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 ml-1">Aff. ${esc(m.affaire)}</span>` : "";
+    const affBtn = `<button type="button" data-act="edit-affaire" data-id="${esc(m.id)}" title="${m.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold shrink-0"><i class="fa-solid fa-briefcase"></i></button>`;
+    return m.statut === "Terminé"
+      ? `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg bg-green-50"><div class="min-w-0"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-green-600 mt-1 font-bold"><i class="fa-solid fa-check mr-1"></i> Achevé par ${esc(m.technicien)}</p></div>${affBtn}</div>`
+      : `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg hover:bg-slate-50 transition-colors"><div data-act="open-intv" data-id="${esc(m.id)}" class="flex-1 min-w-0 cursor-pointer"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-user-gear mr-1"></i> ${esc(m.technicien)}</p></div><div class="flex items-center gap-2 shrink-0">${affBtn}<button type="button" data-act="open-intv" data-id="${esc(m.id)}" class="text-slate-300 hover:text-slate-600 px-1"><i class="fa-solid fa-chevron-right"></i></button></div></div>`;
+  }).join("") + "</div>";
   if (g.statut === "Terminé") {
     html += `<div class="mt-auto pt-4 border-t border-slate-200"><button id="btnRedigerFicheGroupe" data-act="fiche-globale" data-key="${esc(groupKey)}" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl shadow-md transition-transform transform hover:-translate-y-1"><i class="fa-solid fa-file-signature mr-2"></i> Rédiger la Fiche Globale (${g.machines.length} mach.)</button></div>`;
   }
@@ -1088,8 +1091,9 @@ function renderHistorique() {
     const typeBadge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase ${typ === "Préventif" ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}">${typ}</span>`;
     const affBadge = h.numero_affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(h.numero_affaire)}</span>` : "";
     const badge = h.modifie_par ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">Modifiée</span>' : "";
+    const affBtn = canEdit ? `<button data-act="hist-affaire" data-id="${esc(h.id)}" title="${h.numero_affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="shrink-0 px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold rounded-lg"><i class="fa-solid fa-briefcase mr-1"></i> ${h.numero_affaire ? "Affaire" : "+ Affaire"}</button>` : "";
     const btn = canEdit ? `<button data-act="open-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen-to-square mr-1"></i> Modifier</button>` : "";
-    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${btn}${reopen}</div></div>`;
+    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${btn}${affBtn}${reopen}</div></div>`;
   }).join("");
 }
 
@@ -1568,7 +1572,8 @@ function zoneCard(i) {
   const affBadge = i.affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(i.affaire)}</span>` : "";
   const sum = i.multiJours && !archived ? `<p class="text-xs font-bold text-orange-700 mt-1" data-dossier-sum="${esc(i.id)}"></p>` : "";
   const panne = i.panne ? `<p class="text-xs text-slate-500 italic mt-1 truncate">${esc(i.panne)}</p>` : "";
-  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3>${instBadge}${affBadge}</div><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}<div class="mt-3">${btn}</div></div></div>`;
+  const affEditBtn = `<button data-act="edit-affaire" data-id="${esc(i.id)}" title="${i.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire (Sage ou auto)"}" class="${bcls} bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200"><i class="fa-solid fa-briefcase mr-1"></i>${i.affaire ? "Affaire" : "+ Affaire"}</button>`;
+  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3>${instBadge}${affBadge}</div><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}<div class="mt-3 flex flex-wrap items-center gap-2">${btn}${affEditBtn}</div></div></div>`;
 }
 
 function zoneSectionHTML(def, title, icon, color, items) {
@@ -1759,20 +1764,49 @@ function pointageCsv(list, feries, ym) {
 const WD_LETTER = ["D", "L", "M", "M", "J", "V", "S"];
 const WD_FULL = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 const RP_CSS = `<style>
-.rp{page:report;font-family:Arial,Helvetica,sans-serif;color:#000;font-size:10px}
-.rp h1{font-size:17px;margin:0}.rp .sub{margin:2px 0 8px;font-size:11px;color:#333}
-.rp h2{font-size:12px;margin:12px 0 4px;border-bottom:1px solid #000;padding-bottom:2px}
-.rp h3{font-size:10.5px;margin:8px 0 3px}
-.rp table{border-collapse:collapse;width:100%}
-.rp th,.rp td{border:1px solid #444;padding:2px 4px;text-align:center}
-.rp th{background:#e6e6e6;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp{page:report;font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:9.5px;width:100%;box-sizing:border-box}
+.rp-page1{display:flex;flex-direction:column;min-height:190mm;justify-content:space-between}
+.rp-banner{display:flex;justify-content:space-between;align-items:center;background:#1e3a8a;color:#fff;padding:10px 14px;border-radius:4px;margin-bottom:8px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp-banner-left h1{font-size:16px;font-weight:700;margin:0;letter-spacing:0.3px;text-transform:uppercase}
+.rp-banner-left p{margin:2px 0 0;font-size:9.5px;color:#dbeafe}
+.rp-banner-right{text-align:right;font-size:9.5px;line-height:1.4}
+.rp-banner-right .rp-period{font-size:13px;font-weight:700;text-transform:capitalize}
+.rp-kpis{display:flex;gap:8px;margin-bottom:8px}
+.rp-kpi{flex:1;border:1px solid #cbd5e1;border-left:3px solid #1e3a8a;background:#f8fafc;border-radius:3px;padding:5px 8px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp-kpi .k-lbl{font-size:7.5px;text-transform:uppercase;color:#475569;font-weight:700;letter-spacing:0.4px}
+.rp-kpi .k-val{font-size:14px;font-weight:700;color:#0f172a;margin-top:1px}
+.rp-kpi.k-depl{border-left-color:#2563eb;background:#eff6ff}
+.rp-kpi.k-depl .k-val{color:#1d4ed8}
+.rp-kpi.k-abs{border-left-color:#dc2626;background:#fef2f2}
+.rp-kpi.k-abs .k-val{color:#b91c1c}
+.rp h2{font-size:11px;font-weight:700;color:#1e3a8a;margin:8px 0 4px;border-bottom:1.5px solid #1e3a8a;padding-bottom:2px;text-transform:uppercase;letter-spacing:0.4px}
+.rp h3{font-size:10px;font-weight:700;color:#1e293b;margin:7px 0 3px}
+.rp table{display:table !important;border-collapse:collapse;width:100% !important}
+.rp th,.rp td{border:1px solid #94a3b8;padding:3px 5px;text-align:center;vertical-align:middle}
+.rp thead th{background:#1e3a8a;color:#fff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp thead th small{color:#dbeafe;font-weight:400}
+.rp tfoot th{background:#e2e8f0;color:#0f172a;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp tbody tr:nth-child(even){background:#f8fafc;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .rp td.l,.rp th.l{text-align:left}
-.rp .grid{table-layout:fixed;font-size:7.5px}.rp .grid th,.rp .grid td{padding:1px 0}
-.rp .we{background:#efefef}.rp .hol{background:#e9ddff}.rp .dep{background:#dbeafe;font-weight:bold}.rp .abs{background:#fde2e2}
-.rp .we,.rp .hol,.rp .dep,.rp .abs{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp small{font-size:8px;color:#444}.rp .note{font-size:8.5px;color:#333;margin-top:6px}
-.rp .sig{margin-top:16px}.rp .sig td{height:44px;text-align:left;vertical-align:top;font-size:9px;width:50%}
-.rp .brk{page-break-before:always}
+.rp table.rp-days{display:table !important;width:100% !important;table-layout:fixed;font-size:8px}
+.rp table.rp-days th,.rp table.rp-days td{padding:3px 1px;overflow:hidden;white-space:nowrap;border:1px solid #94a3b8}
+.rp table.rp-days td.l,.rp table.rp-days th.l{padding:3px 4px;font-size:8.5px;text-overflow:ellipsis}
+.rp table.rp-days thead th{background:#e2e8f0;color:#0f172a;font-size:7.5px;line-height:1.15}
+.rp table.rp-days thead th.rp-th-dark{background:#1e3a8a;color:#fff}
+.rp .we{background:#e2e8f0 !important;color:#64748b}
+.rp .hol{background:#ede9fe !important;color:#6d28d9;font-weight:700}
+.rp .dep{background:#dbeafe !important;color:#1e40af;font-weight:700}
+.rp .abs{background:#fee2e2 !important;color:#b91c1c;font-weight:700}
+.rp .full{background:#dcfce7 !important;color:#166534;font-weight:700}
+.rp .we,.rp .hol,.rp .dep,.rp .abs,.rp .full{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp small{font-size:7.5px;color:#475569}
+.rp .rp-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:8px;color:#334155;margin-top:6px;padding:4px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp .rp-swatch{display:inline-block;width:10px;height:10px;border:1px solid #94a3b8;vertical-align:middle;margin-right:3px;border-radius:2px}
+.rp .note{font-size:8.5px;color:#334155;margin-top:6px;line-height:1.35}
+.rp .rp-block{break-inside:avoid;page-break-inside:avoid;margin-bottom:6px}
+.rp .sig{margin-top:12px;break-inside:avoid;page-break-inside:avoid}
+.rp .sig td{height:48px;text-align:left;vertical-align:top;font-size:9px;width:50%;padding:6px 8px;background:#fff !important}
+.rp .brk{page-break-before:always;break-before:page}
 </style>`;
 
 function reportHTML(o) {
@@ -1784,7 +1818,7 @@ function reportHTML(o) {
   const T = sums.reduce((a, s) => ({ worked: a.worked + s.worked, abs: a.abs + s.abs, joursTrav: a.joursTrav + s.joursTrav, joursNormaux: a.joursNormaux + s.joursNormaux, deplacements: a.deplacements + s.deplacements }), { worked: 0, abs: 0, joursTrav: 0, joursNormaux: 0, deplacements: 0 });
   const absDays = (h) => fmtH(q4(h / HEURES_JOUR));
 
-  const sumRows = sums.map((s) => `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)}</td><td>${fmtH(s.joursNormaux)}</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)}</td><td>${s.abs ? absDays(s.abs) : "0"}${s.abs ? `<br><small>${Object.entries(s.motifs).map(([mo, h]) => `${esc(mo)} ${absDays(h)} j`).join(" · ")}</small>` : ""}</td></tr>`).join("");
+  const sumRows = sums.map((s) => `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)}</td><td>${fmtH(s.joursNormaux)}</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)} h</td><td>${s.abs ? absDays(s.abs) : "0"}${s.abs ? `<br><small>${Object.entries(s.motifs).map(([mo, h]) => `${esc(mo)} ${absDays(h)} j`).join(" · ")}</small>` : ""}</td></tr>`).join("");
   const feriesList = days.filter((ds) => feries[ds]).map((ds) => `${fmtDate(ds)} (${esc(feries[ds].libelle || "férié")})`).join(" · ");
 
   const head = days.map((ds) => { const d = parseLocal(ds); return `<th class="${feries[ds] ? "hol" : isWeekend(ds) ? "we" : ""}">${d.getDate()}<br>${WD_LETTER[d.getDay()]}</th>`; }).join("");
@@ -1792,12 +1826,16 @@ function reportHTML(o) {
     const cells = days.map((ds) => {
       const ent = (docs[`${ds}__${s.tech}`] || {}).entrees || [], t = dayTotals(ent), di = deplacementInfo(ent);
       let text = "", cls = feries[ds] ? "hol" : isWeekend(ds) ? "we" : "";
-      if (t.worked > 0) { text = fmtH(t.worked) + (di.deplacement ? "D" : "") + (t.abs ? "+A" : ""); if (di.deplacement) cls = "dep"; }
+      if (t.worked > 0) { text = fmtH(t.worked) + (di.deplacement ? "D" : "") + (t.abs ? "+A" : ""); cls = di.deplacement ? "dep" : "full"; }
       else if (t.abs > 0) { text = t.abs >= HEURES_JOUR ? "A" : "A" + fmtH(t.abs); cls = "abs"; }
       else if (feries[ds]) text = "F";
       return `<td class="${cls}">${text}</td>`;
     }).join("");
-    return `<tr><td class="l"><b>${esc(s.tech)}</b></td>${cells}<td>${fmtH(s.worked)}</td><td><b>${s.deplacements}</b></td></tr>`;
+    return `<tr><td class="l"><b>${esc(s.tech)}</b></td>${cells}<td><b>${fmtH(s.worked)}</b></td><td><b>${s.deplacements}</b></td></tr>`;
+  }).join("");
+  const dayFoot = days.map((ds) => {
+    const tot = techs.reduce((n, tech) => n + dayTotals((docs[`${ds}__${tech}`] || {}).entrees).worked, 0);
+    return `<th>${tot ? fmtH(tot) : ""}</th>`;
   }).join("");
 
   const detail = sums.map((s) => {
@@ -1807,27 +1845,54 @@ function reportHTML(o) {
       const what = di.clients.map((c) => `${esc(c.nom)} ${fmtH(c.heures)} h`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
       return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td class="l">${esc(di.reason)}</td></tr>`;
     }).filter(Boolean);
-    return lines.length ? `<h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table><thead><tr><th class="l" style="width:22%">Date</th><th class="l">Client(s)</th><th class="l" style="width:34%">Motif</th></tr></thead><tbody>${lines.join("")}</tbody></table>` : "";
+    return lines.length ? `<div class="rp-block"><h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table><thead><tr><th class="l" style="width:20%">Date</th><th class="l">Client(s)</th><th class="l" style="width:32%">Motif</th></tr></thead><tbody>${lines.join("")}</tbody></table></div>` : "";
   }).join("") || '<p class="note">Aucun déplacement ce mois-ci.</p>';
 
   const ch = chantierSummary(list);
-  const chRows = ch.map((r) => `<tr><td class="l">${esc(r.label)}</td><td>${fmtH(r.total)}</td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`).join("");
+  const chRows = ch.map((r) => `<tr><td class="l">${esc(r.label)}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`).join("");
 
+  const dayW = ((81) / days.length).toFixed(3);
   return `${RP_CSS}<div class="rp">
-<h1>A2CIM : Suivi de présence et déplacements</h1>
-<p class="sub">Période : <b style="text-transform:capitalize">${esc(monthLabel)}</b> · Édité le ${new Date().toLocaleDateString("fr-FR")}${feriesList ? ` · Jours fériés : ${feriesList}` : ""}</p>
-<h2>1. Récapitulatif par technicien</h2>
-<table><thead><tr><th class="l">Technicien</th><th>Jours travaillés</th><th>dont jours normaux<br><small>(sans déplacement)</small></th><th>Déplacements<br><small>(hors atelier)</small></th><th>Heures travaillées</th><th>Absences (jours)</th></tr></thead>
-<tbody>${sumRows}</tbody><tfoot><tr><th class="l">TOTAL</th><th>${fmtH(T.joursTrav)}</th><th>${fmtH(T.joursNormaux)}</th><th>${T.deplacements}</th><th>${fmtH(T.worked)}</th><th>${absDays(T.abs)}</th></tr></tfoot></table>
-<h2>2. Tableau des jours</h2>
-<table class="grid"><colgroup><col style="width:26mm">${days.map(() => "<col>").join("")}<col style="width:11mm"><col style="width:9mm"></colgroup><thead><tr><th class="l">Technicien</th>${head}<th>Total h</th><th>Dépl.</th></tr></thead><tbody>${gridRows}</tbody></table>
-<p class="note">Légende : chiffre = heures travaillées · <b>D</b> = jour avec déplacement (panier) · A = absence (A4 = demi-journée) · F = jour férié · case grisée = week-end.</p>
+<div class="rp-page1">
+  <div>
+    <div class="rp-banner">
+      <div class="rp-banner-left"><h1>A2CIM — Suivi de Présence &amp; Déplacements</h1><p>Direction Technique &amp; Service SAV · Relevé mensuel officiel</p></div>
+      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Édité le ${new Date().toLocaleDateString("fr-FR")}</div></div>
+    </div>
+    <div class="rp-kpis">
+      <div class="rp-kpi"><div class="k-lbl">Jours travaillés</div><div class="k-val">${fmtH(T.joursTrav)} j</div></div>
+      <div class="rp-kpi"><div class="k-lbl">Jours normaux</div><div class="k-val">${fmtH(T.joursNormaux)} j</div></div>
+      <div class="rp-kpi k-depl"><div class="k-lbl">Déplacements (Paniers)</div><div class="k-val">${T.deplacements}</div></div>
+      <div class="rp-kpi"><div class="k-lbl">Total heures</div><div class="k-val">${fmtH(T.worked)} h</div></div>
+      <div class="rp-kpi k-abs"><div class="k-lbl">Absences</div><div class="k-val">${absDays(T.abs)} j</div></div>
+    </div>
+    <h2>1. Récapitulatif par technicien</h2>
+    <table><thead><tr><th class="l" style="width:22%">Technicien</th><th>Jours travaillés</th><th>dont jours normaux<br><small>(sans déplacement)</small></th><th>Déplacements<br><small>(hors atelier)</small></th><th>Heures travaillées</th><th>Absences (jours)</th></tr></thead>
+    <tbody>${sumRows}</tbody><tfoot><tr><th class="l">TOTAL ÉQUIPE</th><th>${fmtH(T.joursTrav)}</th><th>${fmtH(T.joursNormaux)}</th><th>${T.deplacements}</th><th>${fmtH(T.worked)} h</th><th>${absDays(T.abs)}</th></tr></tfoot></table>
+    <h2>2. Tableau complet des jours — ${esc(monthLabel)}</h2>
+    <table class="rp-days"><colgroup><col style="width:11%">${days.map(() => `<col style="width:${dayW}%">`).join("")}<col style="width:4.5%"><col style="width:3.5%"></colgroup><thead><tr><th class="l rp-th-dark">Technicien</th>${head}<th class="rp-th-dark">Total h</th><th class="rp-th-dark">Dépl.</th></tr></thead><tbody>${gridRows}</tbody><tfoot><tr><th class="l">Total h / jour</th>${dayFoot}<th>${fmtH(T.worked)}</th><th>${T.deplacements}</th></tr></tfoot></table>
+    <div class="rp-legend">
+      <span><span class="rp-swatch full"></span>Journée normale (h)</span>
+      <span><span class="rp-swatch dep"></span><b>D</b> = Déplacement (panier)</span>
+      <span><span class="rp-swatch abs"></span><b>A</b> = Absence (A4 = ½ j)</span>
+      <span><span class="rp-swatch hol"></span><b>F</b> = Jour férié</span>
+      <span><span class="rp-swatch we"></span>Week-end</span>
+      ${feriesList ? `<span><b>Fériés :</b> ${feriesList}</span>` : ""}
+    </div>
+  </div>
+</div>
 <div class="brk"></div>
+<div class="rp-banner" style="padding:7px 12px;margin-bottom:6px">
+  <div class="rp-banner-left"><h1 style="font-size:13px">A2CIM — Détail des Déplacements &amp; Chantiers</h1></div>
+  <div class="rp-banner-right"><div class="rp-period" style="font-size:11px">${esc(monthLabel)} · Page 2</div></div>
+</div>
 <h2>3. Détail des déplacements (hors atelier)</h2>${detail}
+<div class="rp-block">
 <h2>4. Heures par client / chantier</h2>
-${chRows ? `<table><thead><tr><th class="l">Client · chantier</th><th>Heures</th><th>Jours</th><th class="l">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
+${chRows ? `<table><thead><tr><th class="l">Client · chantier / N° d'affaire</th><th style="width:10%">Heures</th><th style="width:8%">Jours</th><th class="l" style="width:38%">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
 <p class="note"><b>Règle de calcul :</b> une journée compte comme déplacement lorsque le technicien passe plus d'une demi-journée (plus de ${fmtH(half)} h) chez un client, ou intervient chez 2 clients ou plus dans la même journée. Le travail uniquement en atelier compte comme journée normale. Journée de référence : ${fmtH(HEURES_JOUR)} h ; jours travaillés arrondis au quart de journée.</p>
-<table class="sig"><tr><td>Établi par :<br>Date :</td><td>Visa du responsable :<br>Date :</td></tr></table>
+<table class="sig"><tr><td><b>Établi par :</b><br>Date :</td><td><b>Visa du responsable :</b><br>Date :</td></tr></table>
+</div>
 </div>`;
 }
 
@@ -1880,7 +1945,7 @@ function todoCardHTML(t) {
   const where = t.client ? `<p class="text-xs text-slate-500 mt-1 truncate"><i class="fa-solid fa-building mr-1"></i>${esc(t.client)}${t.machine ? " · " + esc(t.machine) : ""}</p>` : "";
   const when = tsMs(t.termine_le) ? new Date(tsMs(t.termine_le)).toLocaleDateString("fr-FR") : "";
   const doneInfo = done ? `<p class="text-[11px] text-green-700 mt-1"><i class="fa-solid fa-check mr-1"></i>Terminée${when ? " le " + esc(when) : ""}${t.termine_par ? " par " + esc(t.termine_par) : ""}</p>` : "";
-  return `<div class="bg-white rounded-xl shadow-sm border ${late ? "border-red-200" : "border-slate-100"} p-4 flex gap-3 ${done ? "opacity-70" : ""}"><button data-act="todo-toggle" data-id="${esc(t.id)}" title="${done ? "Rouvrir" : "Marquer comme terminée"}" class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-300 text-transparent hover:border-green-500 hover:text-green-500"}"><i class="fa-solid fa-check"></i></button><div class="flex-1 min-w-0"><div class="flex items-center gap-2 flex-wrap"><p class="font-bold ${done ? "line-through text-slate-400" : "text-slate-800"} break-words">${esc(t.titre)}</p>${urgent}${due}</div>${t.detail ? `<p class="text-sm text-slate-600 whitespace-pre-line break-words mt-1">${esc(t.detail)}</p>` : ""}${where}<div class="flex flex-wrap gap-1 mt-2">${chips}</div>${doneInfo}</div><div class="shrink-0 flex flex-col gap-1"><button data-act="todo-edit" data-id="${esc(t.id)}" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>${canDel ? `<button data-act="todo-del" data-id="${esc(t.id)}" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : ""}</div></div>`;
+  return `<div class="bg-white rounded-xl shadow-sm border ${late ? "border-red-200" : "border-slate-100"} p-4 flex gap-3 ${done ? "opacity-70" : ""}"><button data-act="todo-toggle" data-id="${esc(t.id)}" title="${done ? "Rouvrir" : "Marquer comme terminée"}" class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-300 text-transparent hover:border-green-500 hover:text-green-500"}"><i class="fa-solid fa-check"></i></button><div class="flex-1 min-w-0"><div class="flex items-center gap-2 flex-wrap"><p class="font-bold ${done ? "line-through text-slate-400" : "text-slate-800"} break-words">${esc(t.titre)}</p>${urgent}${due}</div>${t.detail ? `<p class="text-sm text-slate-600 whitespace-pre-line break-words mt-1">${esc(t.detail)}</p>` : ""}${where}<div class="flex flex-wrap gap-1 mt-2">${chips}</div>${doneInfo}</div><div class="shrink-0 flex flex-col gap-1.5"><button data-act="todo-notify" data-id="${esc(t.id)}" title="Prévenir le technicien (WhatsApp / Email)" class="text-brand-500 hover:text-green-600 px-1"><i class="fa-solid fa-paper-plane"></i></button><button data-act="todo-edit" data-id="${esc(t.id)}" title="Modifier" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>${canDel ? `<button data-act="todo-del" data-id="${esc(t.id)}" title="Supprimer" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : ""}</div></div>`;
 }
 
 function renderTodo() {
@@ -2321,6 +2386,179 @@ async function syncMonthPointage() {
   }
 }
 
+
+// ---------------------------------------------------------------------
+// N° D'AFFAIRE SUR ANCIENNES INTERVENTIONS / INSTALLATIONS / HISTORIQUE
+// ---------------------------------------------------------------------
+async function editAnyAffaire(id) {
+  const intv = allInterventions.find((x) => x.id === id) || archivedInterventions.find((x) => x.id === id);
+  if (!intv) return toast("Intervention introuvable.", "error");
+  const suggested = intv.affaire || generateAutoAffaire(intv.date);
+  const val = prompt(`N° d'Affaire (Sage ou auto) pour ${intv.client} — ${intv.machine} :
+(OK pour valider, vider pour retirer)`, suggested);
+  if (val === null) return;
+  const affaire = val.trim();
+  await safe(async () => {
+    await updateDoc(doc(db, "interventions", id), { affaire });
+    const updated = { ...intv, affaire };
+    if (updated.multiJours) {
+      const snap = await getDocs(collection(db, "interventions", id, "passages"));
+      for (const d of snap.docs) {
+        await syncPassageToPointage(updated, d.data());
+      }
+    } else if (updated.type === "Curatif" || updated.statut === "Terminé" || updated.statut === "Archivé") {
+      await syncInterventionToPointage(updated, { preserveExistingHours: true });
+    }
+  }, affaire ? `N° d'affaire ${affaire} enregistré.` : "N° d'affaire retiré.");
+}
+
+async function editHistoriqueAffaire(id) {
+  const h = historiqueDB.find((x) => x.id === id);
+  if (!h) return;
+  const suggested = h.numero_affaire || generateAutoAffaire(h.date_intervention);
+  const val = prompt(`N° d'Affaire (Sage ou auto) pour la fiche ${h.numero_fisav} (${h.client}) :`, suggested);
+  if (val === null) return;
+  const numero_affaire = val.trim();
+  await safe(() => updateDoc(doc(db, "historique_interventions", id), {
+    numero_affaire, modifie_le: serverTimestamp(), modifie_par: currentUser.email
+  }), numero_affaire ? `N° d'affaire ${numero_affaire} enregistré sur la fiche.` : "N° d'affaire retiré.");
+}
+
+// ---------------------------------------------------------------------
+// NOTIFICATION TECHNICIEN (TO-DO LIST : WHATSAPP / EMAIL)
+// ---------------------------------------------------------------------
+function openTodoNotifyModal(id) {
+  const t = todoList.find((x) => x.id === id); if (!t) return;
+  const old = $("todoNotifyModal"); if (old) old.remove();
+  const techs = (t.techs || []).join(", ") || "Équipe A2CIM";
+  const savedKey = "gmao_tech_email_" + (t.techs && t.techs.length === 1 ? t.techs[0] : "team");
+  const savedEmail = ls.get(savedKey) || "";
+
+  const lines = [
+    `Bonjour ${techs},`,
+    ``,
+    `Une tâche vous a été assignée sur GMAO A2CIM :`,
+    `• Tâche : ${t.titre}`,
+    t.priorite === "Urgente" ? `• Priorité : URGENTE` : `• Priorité : Normale`,
+    t.echeance ? `• Échéance : ${fmtDate(t.echeance)}` : "",
+    t.client ? `• Client / Machine : ${t.client}${t.machine ? " — " + t.machine : ""}` : "",
+    t.detail ? `• Détail : ${t.detail}` : "",
+    ``,
+    `Merci de confirmer la prise en charge sur l'application.`
+  ].filter((x, i, a) => x !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
+
+  const waText = [
+    `Bonjour *${techs}*,`,
+    ``,
+    `📋 *Nouvelle tâche A2CIM*`,
+    `*Tâche :* ${t.titre}`,
+    t.priorite === "Urgente" ? `🚨 *Priorité :* URGENTE` : "",
+    t.echeance ? `📅 *Échéance :* ${fmtDate(t.echeance)}` : "",
+    t.client ? `🏭 *Client :* ${t.client}${t.machine ? " (" + t.machine + ")" : ""}` : "",
+    t.detail ? `📝 *Détail :* ${t.detail}` : ""
+  ].filter(Boolean).join("\n");
+
+  const ov = document.createElement("div");
+  ov.id = "todoNotifyModal";
+  ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[85] px-3 backdrop-blur-sm";
+  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-4">
+    <div class="flex justify-between items-start border-b pb-3">
+      <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-paper-plane text-brand-500 mr-2"></i>Prévenir le technicien</h3><p class="text-xs text-slate-500 mt-0.5">${esc(techs)} · ${esc(t.titre)}</p></div>
+      <button type="button" data-close class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div>
+      <label class="block text-xs font-bold text-slate-600 mb-1">Email du destinataire <span class="font-normal text-slate-400">(mémorisé pour la prochaine fois)</span></label>
+      <input type="email" id="notifyTechEmail" value="${esc(savedEmail)}" placeholder="ex: technicien@a2cim.net" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <button type="button" id="btnNotifyWA" class="py-3 bg-green-500 hover:bg-green-600 text-white font-bold rounded-xl text-sm shadow-sm"><i class="fa-brands fa-whatsapp text-base mr-2"></i>WhatsApp</button>
+      <button type="button" id="btnNotifyMail" class="py-3 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-sm shadow-sm"><i class="fa-solid fa-envelope mr-2"></i>Email</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector("[data-close]").addEventListener("click", () => ov.remove());
+  ov.querySelector("#btnNotifyWA").addEventListener("click", () => {
+    window.open(`https://wa.me/?text=${encodeURIComponent(waText)}`, "_blank", "noopener");
+    ov.remove();
+  });
+  ov.querySelector("#btnNotifyMail").addEventListener("click", () => {
+    const email = ($("notifyTechEmail").value || "").trim();
+    if (email) ls.set(savedKey, email);
+    const subj = `[GMAO A2CIM] Tâche : ${t.titre}`;
+    window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(lines)}`;
+    ov.remove();
+  });
+}
+
+// ---------------------------------------------------------------------
+// ENVOI DIRECT PAR EMAIL À LA COMPTABILITÉ (compta@a2cim.net)
+// ---------------------------------------------------------------------
+function openComptaEmailModal() {
+  const old = $("comptaEmailModal"); if (old) old.remove();
+  const days = monthDays(ptMonth), today = localDateStr();
+  const [y, m] = ptMonth.split("-").map(Number);
+  const monthLabel = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  const sums = TECHS.map((t) => ({ tech: t, ...techSummary(t, days, ptDocs, ptFeries, today) }));
+  const T = sums.reduce((a, s) => ({ worked: a.worked + s.worked, abs: a.abs + s.abs, joursTrav: a.joursTrav + s.joursTrav, joursNormaux: a.joursNormaux + s.joursNormaux, deplacements: a.deplacements + s.deplacements, missing: a.missing + s.missing }), { worked: 0, abs: 0, joursTrav: 0, joursNormaux: 0, deplacements: 0, missing: 0 });
+  const absDays = (h) => fmtH(q4(h / HEURES_JOUR));
+  const missingList = sums.filter((s) => s.missing > 0);
+
+  const warnHTML = missingList.length
+    ? `<div class="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl text-xs"><p class="font-bold mb-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Jours ouvrés non saisis :</p><p>${missingList.map((s) => `${esc(s.tech)} (${s.missing} j)`).join(" · ")}</p></div>`
+    : `<div class="bg-green-50 border border-green-200 text-green-800 p-3 rounded-xl text-xs font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Tous les jours ouvrés écoulés sont complétés.</div>`;
+
+  const ov = document.createElement("div");
+  ov.id = "comptaEmailModal";
+  ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[85] px-3 backdrop-blur-sm";
+  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 space-y-4">
+    <div class="flex justify-between items-start border-b pb-3">
+      <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-envelope-circle-check text-brand-600 mr-2"></i>Envoi Comptabilité</h3><p class="text-xs text-slate-500 mt-0.5 capitalize">Période : <b>${esc(monthLabel)}</b> · Destinataire : <b>compta@a2cim.net</b></p></div>
+      <button type="button" data-close class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    ${warnHTML}
+    <div class="grid grid-cols-3 gap-2 text-center bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+      <div><p class="text-slate-500">Jours trav.</p><p class="text-base font-bold text-slate-800">${fmtH(T.joursTrav)} j</p></div>
+      <div><p class="text-slate-500">Déplacements</p><p class="text-base font-bold text-brand-700">${T.deplacements}</p></div>
+      <div><p class="text-slate-500">Total heures</p><p class="text-base font-bold text-slate-800">${fmtH(T.worked)} h</p></div>
+    </div>
+    <label class="flex items-start gap-2.5 text-sm text-slate-700 bg-blue-50/60 border border-blue-200 p-3 rounded-xl cursor-pointer select-none">
+      <input type="checkbox" id="chkComptaVerified" class="w-4 h-4 mt-0.5 rounded border-slate-300 text-brand-600">
+      <span>Je confirme que le relevé de présence et les déplacements de <b>${esc(monthLabel)}</b> sont vérifiés et prêts à être transmis à la comptabilité.</span>
+    </label>
+    <p class="text-[11px] text-slate-500"><i class="fa-solid fa-paperclip mr-1"></i>Pensez à joindre le fichier <b>Presence_${esc(ptMonth)}.pdf</b> dans l'email qui va s'ouvrir.</p>
+    <div class="flex flex-col sm:flex-row gap-2 pt-1">
+      <button type="button" id="btnComptaPdfFirst" class="px-4 py-2.5 bg-red-100 hover:bg-red-200 text-red-800 font-bold rounded-xl text-xs"><i class="fa-solid fa-file-pdf mr-1"></i>Générer le PDF</button>
+      <button type="button" id="btnComptaSend" disabled class="flex-1 py-2.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm shadow-sm"><i class="fa-solid fa-paper-plane mr-2"></i>Envoyer à compta@a2cim.net</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  const chk = ov.querySelector("#chkComptaVerified"), sendBtn = ov.querySelector("#btnComptaSend");
+  chk.addEventListener("change", () => { sendBtn.disabled = !chk.checked; });
+  ov.querySelector("[data-close]").addEventListener("click", () => ov.remove());
+  ov.querySelector("#btnComptaPdfFirst").addEventListener("click", () => { ov.remove(); exportPointagePdf(); });
+  sendBtn.addEventListener("click", () => {
+    const subj = `A2CIM - Relevé de présence et déplacements - ${monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)}`;
+    const recapLines = sums.map((s) => `- ${s.tech} : ${fmtH(s.joursTrav)} j travaillés (${fmtH(s.joursNormaux)} j normaux, ${s.deplacements} déplacement(s)), ${fmtH(s.worked)} h, absences : ${absDays(s.abs)} j`).join("\n");
+    const body = [
+      `Bonjour,`,
+      ``,
+      `Veuillez trouver ci-joint le relevé mensuel vérifié de présence et déplacements de l'équipe technique A2CIM pour la période : ${monthLabel}.`,
+      ``,
+      `RÉCAPITULATIF PAR TECHNICIEN :`,
+      recapLines,
+      ``,
+      `TOTAL ÉQUIPE : ${fmtH(T.joursTrav)} j travaillés | ${T.deplacements} déplacement(s) | ${fmtH(T.worked)} h | Absences : ${absDays(T.abs)} j`,
+      ``,
+      `(Pièce jointe à annexer : Presence_${ptMonth}.pdf)`,
+      ``,
+      `Cordialement,`,
+      `Service SAV A2CIM`
+    ].join("\n");
+    window.location.href = `mailto:compta@a2cim.net?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
+    ov.remove();
+  });
+}
+
 // ---------------------------------------------------------------------
 // ÉCOUTEURS DÉLÉGUÉS (remplacent tous les onclick/onsubmit inline dynamiques)
 // ---------------------------------------------------------------------
@@ -2350,6 +2588,8 @@ document.addEventListener("click", (e) => {
     case "dossier-delete": return supprimerDossier(id);
     case "dossier-restore": return restoreDossier(id);
     case "dossier-affaire": return editDossierAffaire(id);
+    case "edit-affaire": return editAnyAffaire(id);
+    case "hist-affaire": return editHistoriqueAffaire(id);
     case "doc-folder": docPath = [...docPath, el.dataset.name]; return renderDocs();
     case "doc-nav": docPath = el.dataset.path ? el.dataset.path.split("/") : []; docSearch = ""; if ($("docsSearch")) $("docsSearch").value = ""; return renderDocs();
     case "doc-refresh": docFiles = null; return loadDocs();
@@ -2361,6 +2601,7 @@ document.addEventListener("click", (e) => {
     case "hist-type": historiqueType = el.dataset.type; return renderHistorique();
     case "todo-new": return openTodoModal(null);
     case "todo-edit": return openTodoModal(id);
+    case "todo-notify": return openTodoNotifyModal(id);
     case "todo-toggle": return toggleTodo(id);
     case "todo-del": return deleteTodo(id);
     case "todo-tech": todoTech = el.dataset.tech; ls.set("gmao_todo_tech", todoTech); return renderTodo();
@@ -2374,6 +2615,7 @@ document.addEventListener("click", (e) => {
     case "pt-export": return exportPointage();
     case "pt-pdf": return exportPointagePdf();
     case "pt-sync": return syncMonthPointage();
+    case "pt-compta": return openComptaEmailModal();
     case "del-piece":
       tempKitPieces = tempKitPieces.filter((p) => !(p.ref === ref && p.nom === nom));
       return afficherPiecesKitTemp();
