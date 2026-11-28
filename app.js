@@ -20,6 +20,23 @@ const localDateStr = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() +
 const parseLocal = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const recurrenceId = (...parts) => parts.join("__").replace(/[^\w-]/g, "_");
 const kitKey = (c, m) => `${c}||${m}`;
+const formatChantierLabel = (client, detail, affaire) => { const base = detail ? `${client} · ${detail}` : client; return affaire ? `${base} [Aff. ${affaire}]` : base; };
+function generateAutoAffaire(dateStr) {
+  const d = dateStr ? parseLocal(dateStr) : new Date();
+  const prefix = `AFF-${String(d.getFullYear()).slice(-2)}${p2(d.getMonth() + 1)}-`;
+  let maxN = 0;
+  const check = (val) => {
+    const s = String(val || "").trim().toUpperCase();
+    if (s.startsWith(prefix)) {
+      const n = parseInt(s.slice(prefix.length), 10);
+      if (!isNaN(n) && n > maxN) maxN = n;
+    }
+  };
+  allInterventions.forEach((x) => check(x.affaire));
+  archivedInterventions.forEach((x) => check(x.affaire));
+  historiqueDB.forEach((x) => check(x.numero_affaire));
+  return prefix + String(maxN + 1).padStart(3, "0");
+}
 const SPINNER = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>';
 
 function addMonths(d, n) {
@@ -491,10 +508,12 @@ function updateCalendarEvents() {
     if (data.statut !== "Terminé" && data.date < todayStr && !data.multiJours) color = "#ef4444";
     else if (data.statut === "Planifié" && data.type === "Curatif") color = "#ef4444";
     if (data.type === "Préventif") preventifDates.add(data.date);
+    const calIcon = data.sousType === "Installation" ? "🏗️" : data.multiJours ? "📂" : data.type === "Curatif" ? "🚨" : "🔧";
+    const affTxt = data.affaire ? ` [Aff. ${data.affaire}]` : "";
     fullCalendarInstance.addEvent({
-      id: data.id, title: `${data.multiJours ? "📂" : data.type === "Curatif" ? "🚨" : "🔧"} ${data.client} - ${data.machine}`, start: data.date,
+      id: data.id, title: `${calIcon} ${data.client} - ${data.machine}${affTxt}`, start: data.date,
       backgroundColor: color, borderColor: color,
-      extendedProps: { client: data.client, statut: data.statut, frequence: data.frequence || "Ponctuel", type: data.type, machine: data.machine, technicien: data.technicien, multiJours: !!data.multiJours }
+      extendedProps: { client: data.client, statut: data.statut, frequence: data.frequence || "Ponctuel", type: data.type, machine: data.machine, technicien: data.technicien, multiJours: !!data.multiJours, affaire: data.affaire || "", sousType: data.sousType || "" }
     });
   });
   preventifDates.forEach((d) => fullCalendarInstance.addEvent({ start: d, display: "background", backgroundColor: "#f1f5f9" }));
@@ -520,9 +539,14 @@ function ouvrirActionModal(eventOrId) {
   }
   const exact = allInterventions.find((x) => x.id === id);
   $("actionModalTitle").textContent = props.machine;
-  $("actionModalSub").textContent = `${props.client} | ${props.frequence}`;
+  $("actionModalSub").textContent = `${props.client} | ${exact && exact.sousType === "Installation" ? "Installation" : props.frequence}`;
   $("actionEventId").value = id; $("actionEventDate").value = exact ? exact.date : "";
   $("actionEventClient").value = props.client; $("actionEventType").value = props.type;
+  const affBadge = $("actionModalAffaireBadge");
+  if (affBadge) {
+    if (exact && exact.affaire) { affBadge.textContent = `Aff. ${exact.affaire}`; affBadge.classList.remove("hidden"); }
+    else { affBadge.textContent = ""; affBadge.classList.add("hidden"); }
+  }
 
   $("btnSetEnCours").style.display = props.statut === "Planifié" ? "block" : "none";
   $("btnSetTermine").style.display = props.statut !== "Terminé" ? "block" : "none";
@@ -539,9 +563,37 @@ function ouvrirActionModal(eventOrId) {
 function fermerActionModal() { actionModal.classList.add("hidden"); actionModal.classList.remove("flex"); }
 
 $("btnCloseActionModal").addEventListener("click", fermerActionModal);
+if ($("btnEditActionAffaire")) $("btnEditActionAffaire").addEventListener("click", async () => {
+  const id = $("actionEventId").value;
+  const intv = allInterventions.find((x) => x.id === id); if (!intv) return;
+  const val = prompt("N° d'Affaire Sage (Direction) — remplacer le N° auto ou saisir le N° Sage :", intv.affaire || "");
+  if (val === null) return;
+  const affaire = val.trim();
+  await safe(async () => {
+    await updateDoc(doc(db, "interventions", id), { affaire });
+    const updated = { ...intv, affaire };
+    if (updated.type === "Curatif" || updated.statut === "Terminé" || updated.statut === "Archivé") {
+      await syncInterventionToPointage(updated, { preserveExistingHours: true });
+    }
+  }, "N° d'affaire mis à jour.");
+  const affBadge = $("actionModalAffaireBadge");
+  if (affBadge) {
+    if (affaire) { affBadge.textContent = `Aff. ${affaire}`; affBadge.classList.remove("hidden"); }
+    else { affBadge.textContent = ""; affBadge.classList.add("hidden"); }
+  }
+});
 $("btnDeleteEvent").addEventListener("click", async () => {
   if (!confirm("Supprimer l'intervention pour cette machine uniquement ?")) return;
-  await safe(() => deleteDoc(doc(db, "interventions", $("actionEventId").value)));
+  const id = $("actionEventId").value;
+  const intv = allInterventions.find((x) => x.id === id);
+  await safe(async () => {
+    await deleteDoc(doc(db, "interventions", id));
+    if (intv && intv.type === "Curatif" && !intv.multiJours) {
+      for (const tech of parseTechList(intv.technicien)) {
+        await removePointageSource(intv.date, tech, "cur_" + intv.id);
+      }
+    }
+  });
   fermerActionModal();
 });
 $("btnSetEnCours").addEventListener("click", async () => {
@@ -572,6 +624,7 @@ $("btnSetTermine").addEventListener("click", async () => {
   try {
     await updateDoc(doc(db, "interventions", intv.id), { statut: "Terminé" });
     await planNextOccurrence(intv);
+    await syncInterventionToPointage({ ...intv, statut: "Terminé" }, { preserveExistingHours: true });
   } catch (err) { console.error(err); toast("Erreur lors de la validation : " + (err.code || err.message), "error"); }
   finally { btn.innerHTML = orig; btn.disabled = false; fermerActionModal(); }
 });
@@ -605,15 +658,18 @@ onSnapshot(query(collection(db, "interventions"), orderBy("date", "asc")), (snap
     const lateNow = isRetard && data.statut !== "Terminé";
     const groupKey = data.multiJours ? `dossier_${data.id}` : `${data.client}_${data.date}_${data.type}_${lateNow ? "Retard" : data.statut}`;
     if (!groupedInterventionsGlobal[groupKey]) {
-      groupedInterventionsGlobal[groupKey] = { client: data.client, dateAffichee, type: data.type, statut: isRetard && data.statut === "Planifié" ? "En retard" : data.statut, isRetard, config, machines: [], multi: !!data.multiJours, dossierId: data.id };
+      groupedInterventionsGlobal[groupKey] = { client: data.client, dateAffichee, type: data.type, statut: isRetard && data.statut === "Planifié" ? "En retard" : data.statut, isRetard, config, machines: [], multi: !!data.multiJours, dossierId: data.id, affaire: data.affaire || "", sousType: data.sousType || "" };
     }
+    if (data.affaire && !groupedInterventionsGlobal[groupKey].affaire) groupedInterventionsGlobal[groupKey].affaire = data.affaire;
     groupedInterventionsGlobal[groupKey].machines.push(data);
   });
 
   Object.keys(groupedInterventionsGlobal).forEach((key) => {
     const g = groupedInterventionsGlobal[key];
     const warn = g.isRetard && g.statut !== "Terminé" ? '<span class="text-red-500 font-bold text-xs"><i class="fa-solid fa-triangle-exclamation"></i></span>' : "";
-    const card = `<div data-act="${g.multi ? "dossier" : "group"}" data-key="${esc(key)}" data-id="${esc(g.dossierId || "")}" class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex items-center justify-between hover:shadow-md transition-shadow cursor-pointer"><div class="w-2 self-stretch border-l-4" style="background-color:${g.config.bg};border-color:${g.config.border};"></div><div class="p-4 flex-1 flex items-center justify-between"><div><div class="flex items-center gap-2 mb-1"><h3 class="font-bold text-slate-800 text-base uppercase">${esc(g.client)}</h3>${warn}</div><p class="text-sm text-slate-600 font-medium"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i> ${g.multi ? "Dossier multi-jours · " + esc(g.machines[0].machine) : g.machines.length + " machine(s) " + (g.statut === "Terminé" ? "achevée(s)" : "prévue(s)")}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i> ${esc(g.dateAffichee)} &nbsp;|&nbsp; <i class="fa-solid fa-wrench mr-1"></i> ${esc(g.type)}</p>${g.multi ? `<p class="text-xs font-bold text-orange-700 mt-1" data-dossier-sum="${esc(g.dossierId)}"></p>` : ""}</div><div class="px-3 py-1.5 rounded-lg text-xs font-bold uppercase" style="background-color:${g.config.bg};color:${g.config.text};border-color:${g.config.border};border-width:1px;">${esc(g.statut)}</div></div></div>`;
+    const instBadge = g.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : "";
+    const affBadge = g.affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(g.affaire)}</span>` : "";
+    const card = `<div data-act="${g.multi ? "dossier" : "group"}" data-key="${esc(key)}" data-id="${esc(g.dossierId || "")}" class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex items-center justify-between hover:shadow-md transition-shadow cursor-pointer"><div class="w-2 self-stretch border-l-4" style="background-color:${g.config.bg};border-color:${g.config.border};"></div><div class="p-4 flex-1 flex items-center justify-between"><div><div class="flex items-center gap-2 mb-1 flex-wrap"><h3 class="font-bold text-slate-800 text-base uppercase">${esc(g.client)}</h3>${warn}${instBadge}${affBadge}</div><p class="text-sm text-slate-600 font-medium"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i> ${g.multi ? (g.sousType === "Installation" ? "Installation multi-jours · " : "Dossier multi-jours · ") + esc(g.machines[0].machine) : g.machines.length + " machine(s) " + (g.statut === "Terminé" ? "achevée(s)" : "prévue(s)")}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i> ${esc(g.dateAffichee)} &nbsp;|&nbsp; <i class="fa-solid fa-wrench mr-1"></i> ${esc(g.type)}</p>${g.multi ? `<p class="text-xs font-bold text-orange-700 mt-1" data-dossier-sum="${esc(g.dossierId)}"></p>` : ""}</div><div class="px-3 py-1.5 rounded-lg text-xs font-bold uppercase" style="background-color:${g.config.bg};color:${g.config.text};border-color:${g.config.border};border-width:1px;">${esc(g.statut)}</div></div></div>`;
     if (g.statut === "Terminé") completedHTML += card;
     else if (g.type === "Curatif" || g.isRetard || g.statut === "En retard") urgentHTML += card;
     else upcomingHTML += card;
@@ -666,9 +722,11 @@ function redigerFicheGlobaleTerminee(groupKey) {
   setEditMode(null);
 
   $("input_fisav").value = ""; $("input_reference").value = ""; $("input_deplacements").value = "";
+  if ($("input_affaire")) $("input_affaire").value = g.affaire || (g.machines.find((m) => m.affaire) || {}).affaire || "";
   $("input_client").value = g.client;
   $("input_machine").value = `${g.machines.length} machine(s) (Voir détail)`;
   $("input_date").value = localDateStr();
+  if ($("input_date_validite")) $("input_date_validite").value = localDateStr();
 
   if (g.type === "Préventif") {
     $("input_forfait_ref").value = "PREV"; $("input_forfait_nom").value = "SAV-Préventif"; $("input_forfait_diag").value = "Maintenance Préventive Parc";
@@ -682,9 +740,12 @@ function redigerFicheGlobaleTerminee(groupKey) {
     }
     t += "\n✅ Résultat : Ensemble des équipements remis en production.";
     $("input_travaux").value = t;
+  } else if (g.sousType === "Installation") {
+    $("input_forfait_ref").value = "INST"; $("input_forfait_nom").value = "SAV-Installation"; $("input_forfait_diag").value = "Installation et mise en service";
+    $("input_travaux").value = `Installation machine(s) : ${machinesList.join(", ")}${g.affaire ? `\nN° d'Affaire : ${g.affaire}` : ""}\n\nDétail des travaux : `;
   } else {
     $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = "Intervention Curative Multi-machines";
-    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
+    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}${g.affaire ? `\nN° d'Affaire : ${g.affaire}` : ""}\n\nDétail des travaux : `;
   }
   $("fiche-tech-list").innerHTML = [...allTechs].filter((t) => t && t !== "?").map(techRowHTML).join("");
   fermerModalGroupe();
@@ -701,13 +762,29 @@ if ($("addInterventionBtn")) $("addInterventionBtn").addEventListener("click", o
 if ($("closeModalBtn")) $("closeModalBtn").addEventListener("click", closeAddModal);
 if ($("cancelModalBtn")) $("cancelModalBtn").addEventListener("click", closeAddModal);
 
+function toggleHeuresWrap() {
+  const w = $("formHeuresWrap"); if (!w) return;
+  w.classList.toggle("hidden", !!($("formMultiJours") && $("formMultiJours").checked));
+}
 function toggleMultiRow() {
   const row = $("multiJoursRow"); if (!row) return;
   const show = $("formType").value === "Curatif";
   row.classList.toggle("hidden", !show);
-  if (!show) { $("formMultiJours").checked = false; $("formPanne").value = ""; }
+  if (!show) {
+    $("formMultiJours").checked = false;
+    $("formPanne").value = "";
+    if ($("formSousType")) $("formSousType").value = "Dépannage";
+  }
+  toggleHeuresWrap();
 }
 if ($("formType")) $("formType").addEventListener("change", toggleMultiRow);
+if ($("formMultiJours")) $("formMultiJours").addEventListener("change", toggleHeuresWrap);
+if ($("formSousType")) $("formSousType").addEventListener("change", () => {
+  if ($("formSousType").value === "Installation" && $("formMultiJours")) {
+    $("formMultiJours").checked = true;
+    toggleHeuresWrap();
+  }
+});
 
 if ($("addInterventionForm")) {
   $("addInterventionForm").addEventListener("submit", async (e) => {
@@ -718,29 +795,48 @@ if ($("addInterventionForm")) {
     const technicien = Array.from(checked).map((cb) => cb.value).join(", ");
     const client = $("formClient").value, machine = $("formMachine").value, date = $("formDate").value;
     const type = $("formType").value, frequence = $("formFrequence").value;
+    const typedAffaire = ($("formAffaire") ? $("formAffaire").value : "").trim();
+    const affaire = typedAffaire || generateAutoAffaire(date);
+    const sousType = type === "Curatif" && $("formSousType") ? $("formSousType").value : "";
+    const heuresCur = type === "Curatif" && $("formHeures") ? (parseFloat($("formHeures").value) || HEURES_JOUR) : HEURES_JOUR;
     if (!client || !machine || !date) return toast("Client, machine et date sont obligatoires.", "error");
 
     btn.innerHTML = SPINNER + "Création..."; btn.disabled = true;
     try {
-      const base = { type, technicien, statut: "Planifié", frequence };
+      const base = { type, technicien, statut: "Planifié", frequence, affaire };
+      if (sousType) base.sousType = sousType;
+      if (type === "Curatif") base.heures = heuresCur;
       const multi = type === "Curatif" && $("formMultiJours") && $("formMultiJours").checked;
       if (multi) {
         if (machine === "TOUTES_LES_MACHINES") { toast("Un dossier multi-jours concerne une seule machine.", "error"); return; }
-        const created = await createIntervention({ client, machine, date, type, technicien, statut: "En cours", frequence: "Ponctuel", multiJours: true, panne: ($("formPanne").value || "").trim() });
-        alert(created ? "📂 Dossier multi-jours ouvert. Cliquez dessus dans « Urgences » pour ajouter les passages." : "⚠️ Une intervention identique existe déjà (doublon évité).");
+        const created = await createIntervention({ client, machine, date, type, technicien, statut: "En cours", frequence: "Ponctuel", multiJours: true, affaire, sousType: sousType || "Dépannage", panne: ($("formPanne").value || "").trim() });
+        alert(created ? `📂 Dossier ${sousType === "Installation" ? "d'installation" : "multi-jours"} ouvert. Cliquez dessus pour ajouter les passages (synchronisés automatiquement avec la présence).` : "⚠️ Une intervention identique existe déjà (doublon évité).");
       } else if (machine === "TOUTES_LES_MACHINES") {
-        const batch = writeBatch(db); let ajouts = 0, doublons = 0;
+        const batch = writeBatch(db); let ajouts = 0, doublons = 0; const createdList = [];
         for (const m of parcClientsDB[client].machines) {
           const id = recurrenceId(client, m, date, type);
           if (knownIds.has(id) || isDuplicate(client, m, date, type)) { doublons++; continue; }
-          batch.set(doc(db, "interventions", id), { client, machine: m, date, ...base, timestamp: serverTimestamp() });
+          const rec = { client, machine: m, date, ...base };
+          batch.set(doc(db, "interventions", id), { ...rec, timestamp: serverTimestamp() });
+          createdList.push({ ...rec, id });
           ajouts++;
         }
         if (ajouts > 0) await batch.commit();
+        if (type === "Curatif" && createdList.length > 0) {
+          // Une seule ligne de présence groupée pour le parc si curatif sur toutes les machines
+          for (const tech of parseTechList(technicien)) {
+            await syncPointageEntry({ date, tech, client, detail: `Curatif (${createdList.length} mach.)`, affaire, heures: heuresCur, sourceId: "cur_parc_" + recurrenceId(client, date) });
+          }
+        }
         alert(`${ajouts} intervention(s) planifiée(s) pour ${client} !` + (doublons ? `\n⚠️ ${doublons} doublon(s) ignoré(s).` : ""));
       } else {
+        const newId = recurrenceId(client, machine, date, type);
         const created = await createIntervention({ client, machine, date, ...base });
         if (!created) alert("⚠️ Cette intervention existe déjà (doublon évité).");
+        else if (type === "Curatif") {
+          await syncInterventionToPointage({ id: newId, client, machine, date, ...base }, { heures: heuresCur, preserveExistingHours: false });
+          toast("Curatif enregistré et synchronisé dans Présence.", "success");
+        }
       }
       e.target.reset(); closeAddModal(); toggleMultiRow();
     } catch (err) { console.error(err); toast("Erreur lors de la création : " + (err.code || err.message), "error"); }
@@ -786,6 +882,7 @@ if ($("input_date_tirage")) {
   const n = new Date();
   $("input_date_tirage").value = localDateStr(n);
   $("input_heure_tirage").value = `${p2(n.getHours())}:${p2(n.getMinutes())}:${p2(n.getSeconds())}`;
+  if ($("input_date_validite")) $("input_date_validite").value = localDateStr(n);
 }
 
 window.processOCR = async function () {
@@ -815,11 +912,26 @@ async function archivePending() {
   if (ids.length === 0) return;
   if (!confirm(`La fiche a bien été imprimée / enregistrée ?\n\nArchiver les ${ids.length} intervention(s) du tableau de bord ?`)) return;
   try {
+    const toArchive = ids.map((id) => allInterventions.find((x) => x.id === id)).filter(Boolean);
     const batch = writeBatch(db);
     ids.forEach((id) => batch.update(doc(db, "interventions", id), { statut: "Archivé" }));
     await batch.commit();
     window.__pendingArchive = [];
-    toast("Interventions archivées.", "success");
+    // Synchronise les heures exactes de la fiche imprimée vers Présence (préventif clôturé ou curatif simple)
+    const fp = window.__lastPrintedFiche;
+    if (fp && toArchive.length > 0 && !toArchive.some((x) => x.multiJours)) {
+      const first = toArchive[0];
+      const isPrev = first.type === "Préventif";
+      const sourceId = isPrev ? "prev_" + recurrenceId(first.client, first.date) : "cur_" + first.id;
+      const detail = toArchive.length > 1 ? `${first.type} (${toArchive.length} mach.)` : (first.sousType === "Installation" ? `Installation · ${first.machine}` : first.machine);
+      for (const t of fp.techs || []) {
+        const matched = TECHS.find((n) => n.toLowerCase() === String(t.nom || "").toLowerCase());
+        if (!matched) continue;
+        const h = t.unite === "Jour(s)" ? (Number(t.quantite) || 1) * HEURES_JOUR : (Number(t.quantite) || HEURES_JOUR);
+        await syncPointageEntry({ date: first.date, tech: matched, client: first.client, detail, affaire: fp.affaire || first.affaire || "", heures: h, sourceId, preserveExistingHours: false });
+      }
+    }
+    toast("Interventions archivées et présence synchronisée.", "success");
   } catch (err) { console.error(err); toast("Archivage échoué : " + (err.code || err.message), "error"); }
 }
 
@@ -836,13 +948,28 @@ window.prepareAndPrint = async function () {
   btn.disabled = true; btn.innerHTML = SPINNER + "Préparation PDF...";
 
   const fmt = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`; };
-  const reference = $("input_reference").value, dateTirage = $("input_date_tirage").value, heureTirage = $("input_heure_tirage").value;
+  const fmtFull = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
+  const reference = $("input_reference").value;
+  let affaireRaw = ($("input_affaire") ? $("input_affaire").value : "").trim();
+  if (!affaireRaw) {
+    affaireRaw = generateAutoAffaire(dateRaw);
+    if ($("input_affaire")) $("input_affaire").value = affaireRaw;
+  }
+  const dateTirage = $("input_date_tirage").value, heureTirage = $("input_heure_tirage").value;
+  const dateValidite = ($("input_date_validite") && $("input_date_validite").value) || dateTirage || localDateStr();
+  if ($("input_date_validite") && !$("input_date_validite").value) $("input_date_validite").value = dateValidite;
   const travaux = $("input_travaux").value;
 
   $("p_fisav").innerText = fisavRaw; $("p_bottom_fisav").innerText = fisavRaw; $("p_ref").innerText = reference;
   $("p_date").innerText = fmt(dateRaw);
   $("p_date_tirage").innerText = dateTirage ? fmt(dateTirage) : ""; $("p_heure_tirage").innerText = heureTirage;
   $("p_client").innerText = clientRaw; $("p_machine").innerText = machineRaw; $("p_ref_machine").innerText = machineRaw;
+  if ($("p_affaire_row") && $("p_affaire")) {
+    $("p_affaire").innerText = affaireRaw;
+    $("p_affaire_row").style.display = affaireRaw ? "" : "none";
+  }
+  if ($("p_sig_of")) $("p_sig_of").innerText = fisavRaw;
+  if ($("p_sig_validite")) $("p_sig_validite").innerText = fmtFull(dateValidite);
   $("p_travaux_content").innerHTML = esc(travaux).replace(/\n/g, "<br>");
 
   const refForfait = $("input_forfait_ref").value, nomForfait = $("input_forfait_nom").value, diagForfait = $("input_forfait_diag").value;
@@ -866,12 +993,13 @@ window.prepareAndPrint = async function () {
   $("p_somme_reporter").innerText = total;
 
   const payload = {
-    numero_fisav: fisavRaw, reference_intervention: reference, client: clientRaw, machine: machineRaw,
-    date_intervention: dateRaw, date_tirage: `${dateTirage} ${heureTirage}`,
+    numero_fisav: fisavRaw, reference_intervention: reference, numero_affaire: affaireRaw, client: clientRaw, machine: machineRaw,
+    date_intervention: dateRaw, date_tirage: `${dateTirage} ${heureTirage}`, date_validite: dateValidite,
     forfait_ref: refForfait, forfait_nom: nomForfait, forfait_diag: diagForfait, diagnostic: diagForfait,
     type_fiche: ficheType({ forfait_ref: refForfait, forfait_diag: diagForfait }),
     travaux_realises: travaux, techniciens_intervenants: detailTechniciens, total_temps: total, nb_deplacements: nbDepl
   };
+  window.__lastPrintedFiche = { date: dateRaw, techs: detailTechniciens, client: clientRaw, machine: machineRaw, affaire: affaireRaw, type: payload.type_fiche };
   try {
     if (currentFicheId) {
       // Fiche déjà enregistrée : on la met à jour et on garde l'ancienne version dans "revisions"
@@ -940,7 +1068,7 @@ function renderHistorique() {
   const base = historiqueDB.filter((h) =>
     (!historiqueMonth || monthOf(h) === historiqueMonth) &&
     (!historiqueClient || h.client === historiqueClient) &&
-    (!q || [h.numero_fisav, h.client, h.machine, h.reference_intervention].some((v) => String(v == null ? "" : v).toLowerCase().includes(q))));
+    (!q || [h.numero_fisav, h.numero_affaire, h.client, h.machine, h.reference_intervention].some((v) => String(v == null ? "" : v).toLowerCase().includes(q))));
   const cnt = { ALL: base.length, "Préventif": 0, "Curatif": 0 };
   base.forEach((h) => { cnt[ficheType(h)]++; });
   if ($("historique-chips")) {
@@ -958,9 +1086,10 @@ function renderHistorique() {
     const reopenId = (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours));
     const reopen = reopenId ? `<button data-act="dossier-restore" data-id="${esc(reopenId)}" class="shrink-0 px-3 py-2 bg-orange-100 hover:bg-orange-200 text-orange-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "";
     const typeBadge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase ${typ === "Préventif" ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}">${typ}</span>`;
+    const affBadge = h.numero_affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(h.numero_affaire)}</span>` : "";
     const badge = h.modifie_par ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">Modifiée</span>' : "";
     const btn = canEdit ? `<button data-act="open-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen-to-square mr-1"></i> Modifier</button>` : "";
-    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${btn}${reopen}</div></div>`;
+    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${btn}${reopen}</div></div>`;
   }).join("");
 }
 
@@ -980,9 +1109,11 @@ function openFiche(id) {
   const preventif = /pr[ée]ventive/i.test(diag);
   const [dT, hT] = String(h.date_tirage || "").split(" ");
   $("input_fisav").value = h.numero_fisav || ""; $("input_reference").value = h.reference_intervention || "";
+  if ($("input_affaire")) $("input_affaire").value = h.numero_affaire || "";
   $("input_client").value = h.client || ""; $("input_machine").value = h.machine || "";
   $("input_date").value = h.date_intervention || localDateStr();
   $("input_date_tirage").value = dT || localDateStr(); $("input_heure_tirage").value = hT || "";
+  if ($("input_date_validite")) $("input_date_validite").value = h.date_validite || dT || h.date_intervention || localDateStr();
   $("input_forfait_ref").value = h.forfait_ref || (preventif ? "PREV" : "DEPAN");
   $("input_forfait_nom").value = h.forfait_nom || (preventif ? "SAV-Préventif" : "SAV-Depannage");
   $("input_forfait_diag").value = diag;
@@ -997,9 +1128,11 @@ function openFiche(id) {
 function newFiche() {
   if (!confirm("Vider le formulaire et commencer une nouvelle fiche ?")) return;
   setEditMode(null); window.__pendingArchive = [];
-  ["input_fisav", "input_reference", "input_client", "input_machine", "input_travaux", "input_forfait_diag", "input_deplacements"].forEach((id) => { $(id).value = ""; });
+  ["input_fisav", "input_reference", "input_affaire", "input_client", "input_machine", "input_travaux", "input_forfait_diag", "input_deplacements"].forEach((id) => { if ($(id)) $(id).value = ""; });
   $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage";
-  $("input_date").value = localDateStr(); $("fiche-tech-list").innerHTML = "";
+  $("input_date").value = localDateStr();
+  if ($("input_date_validite")) $("input_date_validite").value = localDateStr();
+  $("fiche-tech-list").innerHTML = "";
 }
 
 if ($("historiqueSearch")) $("historiqueSearch").addEventListener("input", (e) => { historiqueFilter = e.target.value; renderHistorique(); });
@@ -1033,7 +1166,8 @@ function buildDossierTravaux(intv, passages, mode) {
   const st = dossierStats(passages);
   const byTech = (x, y) => String(x.tech).localeCompare(String(y.tech), "fr");
   let t = mode === "final" ? "" : "[FICHE D'ÉTAPE : intervention en cours]\n";
-  t += "Intervention curative réalisée sur plusieurs jours.\n";
+  t += intv.sousType === "Installation" ? "Installation machine réalisée sur plusieurs jours.\n" : "Intervention curative réalisée sur plusieurs jours.\n";
+  if (intv.affaire) t += `N° d'Affaire : ${intv.affaire}\n`;
   if (intv.panne) t += `Motif : ${intv.panne}\n`;
   t += `Machine : ${intv.machine}\n`;
 
@@ -1078,7 +1212,7 @@ function openDossier(id) {
   ov.id = "dossierModal";
   ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[75] px-3 backdrop-blur-sm";
   ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh]">
-    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>Dossier multi-jours</h3><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
+    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>${intv.sousType === "Installation" ? "Installation multi-jours" : "Dossier multi-jours"}</h3>${intv.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : ""}<span id="dossierAffaireBadge" class="${intv.affaire ? "" : "hidden "}text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">${intv.affaire ? "Aff. " + esc(intv.affaire) : ""}</span><button data-act="dossier-affaire" data-id="${esc(id)}" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-0.5"></i>Affaire</button></div><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
     <div id="dossierBody" class="p-4 overflow-y-auto custom-scroll flex-1"></div>
     <div class="p-4 border-t bg-slate-50 rounded-b-2xl space-y-2">
       <button data-act="passage-add" data-id="${esc(id)}" class="w-full py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Ajouter un passage</button>
@@ -1160,23 +1294,38 @@ async function savePassage(dossierId, p) {
       });
     });
     await withTimeout(batch.commit());
-    toast("Passage enregistré.", "success");
+    // Synchronisation automatique du passage vers le tableau de Présence & Chantiers
+    const intv = allInterventions.find((i) => i.id === dossierId);
+    if (intv) {
+      for (const t of p.techs) {
+        await syncPassageToPointage(intv, { date: p.date, tech: t, qte: p.qte, unite: p.unite === "Jour(s)" ? "Jour(s)" : "Heure(s)" });
+      }
+    }
+    toast("Passage enregistré et synchronisé dans Présence.", "success");
     return true;
   } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); return false; }
 }
 
 function supprimerPassage(dossierId, passageId) {
   if (!confirm("Supprimer cette saisie ?")) return;
-  return safe(() => deleteDoc(doc(db, "interventions", dossierId, "passages", passageId)));
+  const p = dossierData.passages.find((x) => x.id === passageId);
+  return safe(async () => {
+    await deleteDoc(doc(db, "interventions", dossierId, "passages", passageId));
+    if (p) await removePointageSource(p.date, p.tech, "dossier_" + dossierId + "_" + recurrenceId(p.date, p.tech));
+  });
 }
 
 async function supprimerDossier(id) {
   if (!confirm("Supprimer définitivement ce dossier et tous ses passages ?")) return;
   try {
+    const passagesCopy = [...dossierData.passages];
     const batch = writeBatch(db);
-    dossierData.passages.forEach((p) => batch.delete(doc(db, "interventions", id, "passages", p.id)));
+    passagesCopy.forEach((p) => batch.delete(doc(db, "interventions", id, "passages", p.id)));
     batch.delete(doc(db, "interventions", id));
     await batch.commit();
+    for (const p of passagesCopy) {
+      await removePointageSource(p.date, p.tech, "dossier_" + id + "_" + recurrenceId(p.date, p.tech));
+    }
     closeDossier();
     toast("Dossier supprimé.", "success");
   } catch (err) { console.error(err); toast("Suppression refusée : " + (err.code || err.message), "error"); }
@@ -1203,12 +1352,16 @@ function genererFicheDossier(id, mode) {
   const now = new Date();
   $("input_date_tirage").value = localDateStr(now);
   $("input_heure_tirage").value = `${p2(now.getHours())}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`;
+  if ($("input_date_validite")) $("input_date_validite").value = localDateStr(now);
   $("input_fisav").value = existing ? existing.numero_fisav || "" : "";
   $("input_reference").value = existing ? existing.reference_intervention || "" : "";
+  if ($("input_affaire")) $("input_affaire").value = intv.affaire || (existing ? existing.numero_affaire || "" : "");
   $("input_client").value = intv.client; $("input_machine").value = intv.machine;
   $("input_date").value = st.dates[st.dates.length - 1];
-  $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage";
-  $("input_forfait_diag").value = intv.panne || "Intervention curative sur plusieurs jours";
+  const isInst = intv.sousType === "Installation";
+  $("input_forfait_ref").value = isInst ? "INST" : "DEPAN";
+  $("input_forfait_nom").value = isInst ? "SAV-Installation" : "SAV-Depannage";
+  $("input_forfait_diag").value = intv.panne || (isInst ? "Installation machine neuve" : "Intervention curative sur plusieurs jours");
   $("input_travaux").value = buildDossierTravaux(intv, ps, mode);
   $("input_deplacements").value = st.deplacements;
   $("fiche-tech-list").innerHTML = Object.entries(st.totals).map(([k, v]) => { const [tech, unite] = k.split("||"); return techRowHTML(tech, v, unite); }).join("");
@@ -1411,9 +1564,11 @@ function zoneCard(i) {
   else if (done) btn = `<button data-act="zone-fiche" data-id="${esc(i.id)}" class="${bcls} bg-green-500 hover:bg-green-600 text-white"><i class="fa-solid fa-file-signature mr-1"></i> Rédiger la fiche</button>`;
   else if (i.multiJours) btn = `<button data-act="dossier" data-id="${esc(i.id)}" class="${bcls} bg-brand-500 hover:bg-brand-600 text-white"><i class="fa-solid fa-folder-open mr-1"></i> Ouvrir le dossier</button>`;
   else btn = `<button data-act="open-intv" data-id="${esc(i.id)}" class="${bcls} bg-brand-500 hover:bg-brand-600 text-white"><i class="fa-solid fa-screwdriver-wrench mr-1"></i> Ouvrir / Valider</button>`;
+  const instBadge = i.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : "";
+  const affBadge = i.affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(i.affaire)}</span>` : "";
   const sum = i.multiJours && !archived ? `<p class="text-xs font-bold text-orange-700 mt-1" data-dossier-sum="${esc(i.id)}"></p>` : "";
   const panne = i.panne ? `<p class="text-xs text-slate-500 italic mt-1 truncate">${esc(i.panne)}</p>` : "";
-  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}<div class="mt-3">${btn}</div></div></div>`;
+  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3>${instBadge}${affBadge}</div><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}<div class="mt-3">${btn}</div></div></div>`;
 }
 
 function zoneSectionHTML(def, title, icon, color, items) {
@@ -1432,7 +1587,7 @@ function renderZone(key) {
   if (!def || !box || !pillsEl) return;
   const ctx = { today: localDateStr() }; ctx.weekEnd = weekEndStr(ctx.today); ctx.monthEnd = monthEndStr(ctx.today);
   const q = (zoneSearch[key] || "").trim().toLowerCase();
-  const match = (i) => !q || [i.client, i.machine, i.technicien, i.panne].some((v) => String(v == null ? "" : v).toLowerCase().includes(q));
+  const match = (i) => !q || [i.client, i.machine, i.technicien, i.panne, i.affaire, i.sousType].some((v) => String(v == null ? "" : v).toLowerCase().includes(q));
   const cmp = (x, y) => String(x.date).localeCompare(String(y.date)) || String(x.client).localeCompare(String(y.client));
   const active = allInterventions.filter((i) => i.type === def.type && match(i)).sort(cmp);
   const archivedAll = archivedInterventions.filter((i) => i.type === def.type && match(i)).sort((x, y) => cmp(y, x));
@@ -1466,7 +1621,18 @@ function updateBadges() {
   });
 }
 
-function openAddModalFor(type) { openAddModal(); $("formType").value = type; toggleMultiRow(); }
+function openAddModalFor(type, sousType) {
+  openAddModal();
+  $("formType").value = type;
+  toggleMultiRow();
+  if (type === "Curatif" && sousType && $("formSousType")) {
+    $("formSousType").value = sousType;
+    if (sousType === "Installation" && $("formMultiJours")) {
+      $("formMultiJours").checked = true;
+      toggleHeuresWrap();
+    }
+  }
+}
 
 // Fiche d'une intervention terminée : on retrouve son groupe (même client/date/type) comme sur le tableau de bord
 function zoneFiche(id) {
@@ -1577,15 +1743,15 @@ function chantierSummary(list) {
 }
 const csvCell = (v) => { const s = String(v == null ? "" : v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 function pointageCsv(list, feries, ym) {
-  const rows = [["Date", "Technicien", "Type", "Client / Chantier / Motif", "Heures", "Jour avec déplacement"]];
+  const rows = [["Date", "Technicien", "Type", "Client / Chantier / Motif", "N° Affaire", "Heures", "Jour avec déplacement"]];
   list.slice().sort((x, y) => x.date.localeCompare(y.date) || x.tech.localeCompare(y.tech, "fr")).forEach((d) => {
     const dep = deplacementInfo(d.entrees).deplacement ? "Oui" : "Non";
     (d.entrees || []).forEach((e) => {
       const abs = e.type === "absence", at = isAtelierEntry(e);
-      rows.push([fmtDate(d.date), d.tech, abs ? "Absence" : at ? "Atelier" : "Client", abs ? e.motif || "" : at ? "Atelier" : e.chantier || clientOf(e), fmtH(e.heures), abs ? "" : dep]);
+      rows.push([fmtDate(d.date), d.tech, abs ? "Absence" : at ? "Atelier" : "Client", abs ? e.motif || "" : at ? "Atelier" : e.chantier || clientOf(e), abs || at ? "" : (e.affaire || ""), fmtH(e.heures), abs ? "" : dep]);
     });
   });
-  Object.keys(feries).filter((ds) => ds.startsWith(ym)).sort().forEach((ds) => rows.push([fmtDate(ds), "Tous", "Jour férié", feries[ds].libelle || "", "0", ""]));
+  Object.keys(feries).filter((ds) => ds.startsWith(ym)).sort().forEach((ds) => rows.push([fmtDate(ds), "Tous", "Jour férié", feries[ds].libelle || "", "", "0", ""]));
   return "\ufeff" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
 }
 
@@ -1867,7 +2033,7 @@ function openDayModal(tech, ds) {
   const ex = ptDocs[`${ds}__${tech}`], hol = ptFeries[ds];
   const toRow = (e) => e.type === "absence" ? { type: "absence", motif: e.motif || "Congé payé", heures: e.heures }
     : isAtelierEntry(e) ? { type: "atelier", heures: e.heures }
-    : { type: "chantier", client: clientOf(e), detail: e.detail != null ? e.detail : String(e.chantier || "").split(" · ").slice(1).join(" · "), heures: e.heures };
+    : { type: "chantier", client: clientOf(e), detail: e.detail != null ? e.detail : String(e.chantier || "").replace(/\s*\[Aff\.[^\]]*\]\s*$/, "").split(" · ").slice(1).join(" · "), affaire: e.affaire || "", heures: e.heures, sourceId: e.sourceId || "" };
   let rows = ex && Array.isArray(ex.entrees) ? ex.entrees.map(toRow) : [];
   const fld = "px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", half = HEURES_JOUR / 2;
   const machinesOf = (nom) => ((clientsCache.find((c) => c.nom.toLowerCase() === String(nom || "").trim().toLowerCase()) || { machines: [] }).machines || []).map((mm) => `<option value="${esc(mm)}"></option>`).join("");
@@ -1903,9 +2069,10 @@ function openDayModal(tech, ds) {
       else if (r.type === "atelier") middle = '<span class="flex-1 text-sm text-slate-500 py-2">Atelier : journée normale</span>';
       else {
         middle = `<input data-f="client" list="ptClients" placeholder="Nom du client" value="${esc(r.client || "")}" class="${fld} flex-1 min-w-0">`;
-        extra = `<input data-f="detail" list="ptDet${i}" placeholder="Machine / chantier (facultatif)" value="${esc(r.detail || "")}" class="${fld} w-full"><datalist id="ptDet${i}">${machinesOf(r.client)}</datalist>`;
+        extra = `<div class="flex gap-2"><input data-f="detail" list="ptDet${i}" placeholder="Machine / chantier (facultatif)" value="${esc(r.detail || "")}" class="${fld} flex-1 min-w-0"><input data-f="affaire" placeholder="N° Affaire" value="${esc(r.affaire || "")}" class="${fld} w-1/3 min-w-0"></div><datalist id="ptDet${i}">${machinesOf(r.client)}</datalist>`;
       }
-      return `<div class="border border-slate-200 rounded-xl p-3 space-y-2" data-i="${i}"><div class="flex gap-2">${sel}${middle}</div>${extra}<div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600">Heures</label><input data-f="heures" type="number" min="0" max="24" step="0.5" value="${esc(r.heures)}" class="${fld} w-24"><span class="text-xs text-slate-400">½ journée = ${half} h</span><button data-pt="rm" class="ml-auto text-red-500 text-xs font-bold">Retirer</button></div></div>`;
+      const syncTag = r.sourceId ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">Synchro</span>' : "";
+      return `<div class="border border-slate-200 rounded-xl p-3 space-y-2" data-i="${i}"><div class="flex gap-2">${sel}${middle}</div>${extra}<div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600">Heures</label><input data-f="heures" type="number" min="0" max="24" step="0.5" value="${esc(r.heures)}" class="${fld} w-24"><span class="text-xs text-slate-400">½ journée = ${half} h</span>${syncTag}<button data-pt="rm" class="ml-auto text-red-500 text-xs font-bold">Retirer</button></div></div>`;
     }).join("");
     updateTotal();
   };
@@ -1931,7 +2098,7 @@ function openDayModal(tech, ds) {
     const b = e.target.closest("[data-pt]"); if (!b) return;
     const act = b.dataset.pt;
     if (act === "cancel") return ov.remove();
-    if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", heures: remaining() }); return drawRows(); }
+    if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", affaire: "", heures: remaining(), sourceId: "" }); return drawRows(); }
     if (act === "add-atelier") { rows.push({ type: "atelier", heures: remaining() }); return drawRows(); }
     if (act === "add-abs") { rows.push({ type: "absence", motif: "Congé payé", heures: remaining() }); return drawRows(); }
     if (act === "rm") { rows.splice(Number(b.closest("[data-i]").dataset.i), 1); return drawRows(); }
@@ -1949,7 +2116,10 @@ function openDayModal(tech, ds) {
           const client = known ? known.nom : typed;
           if (!known) unknown.add(typed);
           const detail = String(r.detail || "").trim();
-          cleaned.push({ type: "chantier", client, detail, chantier: detail ? `${client} · ${detail}` : client, heures: h });
+          const affaire = String(r.affaire || "").trim();
+          const item = { type: "chantier", client, detail, affaire, chantier: formatChantierLabel(client, detail, affaire), heures: h };
+          if (r.sourceId) item.sourceId = r.sourceId;
+          cleaned.push(item);
         }
       }
       const tot = cleaned.reduce((n, x) => n + x.heures, 0);
@@ -2004,6 +2174,153 @@ function exportPointage() {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+
+// ---------------------------------------------------------------------
+// SYNCHRONISATION INTERVENTIONS (CURATIF / INSTALLATIONS / PRÉVENTIF CLÔTURÉ) -> PRÉSENCE
+// ---------------------------------------------------------------------
+function parseTechList(techStr) {
+  return String(techStr || "").split(",").map((s) => s.trim()).filter(Boolean)
+    .map((n) => TECHS.find((t) => t.toLowerCase() === n.toLowerCase())).filter(Boolean);
+}
+
+async function syncPointageEntry({ date, tech, client, detail, affaire, heures, sourceId, preserveExistingHours = false }) {
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  if (!date || !matchedTech || !client || !sourceId) return false;
+  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  try {
+    const snap = await getDoc(ref);
+    const entrees = snap.exists() && Array.isArray(snap.data().entrees) ? [...snap.data().entrees] : [];
+    const idx = entrees.findIndex((e) => e.sourceId === sourceId);
+    const hVal = Math.max(0.5, Math.min(24, Number(heures) || HEURES_JOUR));
+    const entry = {
+      type: "chantier",
+      client,
+      detail: detail || "",
+      affaire: affaire || "",
+      chantier: formatChantierLabel(client, detail || "", affaire || ""),
+      heures: (idx >= 0 && preserveExistingHours && Number(entrees[idx].heures) > 0) ? Number(entrees[idx].heures) : hVal,
+      sourceId
+    };
+    if (idx >= 0) entrees[idx] = entry;
+    else if (entrees.length < 12) entrees.push(entry);
+    else return false;
+    await withTimeout(setDoc(ref, { date, tech: matchedTech, entrees, maj: serverTimestamp(), maj_par: currentUser.email }));
+    return true;
+  } catch (err) {
+    console.error("syncPointageEntry:", err);
+    return false;
+  }
+}
+
+async function removePointageSource(date, tech, sourceId) {
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  if (!date || !matchedTech || !sourceId) return;
+  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const prev = Array.isArray(snap.data().entrees) ? snap.data().entrees : [];
+    const next = prev.filter((e) => e.sourceId !== sourceId);
+    if (next.length === prev.length) return;
+    await withTimeout(setDoc(ref, { date, tech: matchedTech, entrees: next, maj: serverTimestamp(), maj_par: currentUser.email }));
+  } catch (err) { console.error("removePointageSource:", err); }
+}
+
+async function syncPassageToPointage(intv, passage) {
+  if (!intv || !passage || !passage.date || !passage.tech) return false;
+  const detail = intv.sousType === "Installation" ? `Installation · ${intv.machine}` : intv.machine;
+  const hoursVal = passage.unite === "Jour(s)" ? (Number(passage.qte) || 1) * HEURES_JOUR : (Number(passage.qte) || HEURES_JOUR);
+  const sourceId = "dossier_" + intv.id + "_" + recurrenceId(passage.date, passage.tech);
+  return syncPointageEntry({ date: passage.date, tech: passage.tech, client: intv.client, detail, affaire: intv.affaire || "", heures: hoursVal, sourceId, preserveExistingHours: false });
+}
+
+async function syncInterventionToPointage(intv, opts = {}) {
+  if (!intv || !intv.date || !intv.client || intv.multiJours) return 0;
+  const techs = parseTechList(intv.technicien);
+  if (techs.length === 0) return 0;
+  let count = 0;
+
+  if (intv.type === "Préventif") {
+    // Règle stricte : pas de préventif dans la présence tant qu'il n'est pas clôturé (Terminé ou Archivé)
+    if (intv.statut !== "Terminé" && intv.statut !== "Archivé") return 0;
+    const pool = [...allInterventions, ...archivedInterventions];
+    const sameDay = pool.filter((x) => x.type === "Préventif" && x.client === intv.client && x.date === intv.date && (x.statut === "Terminé" || x.statut === "Archivé" || x.id === intv.id));
+    const uniqueCount = Math.max(1, new Set(sameDay.map((x) => x.id)).size);
+    const detail = uniqueCount > 1 ? `Préventif (${uniqueCount} mach.)` : intv.machine;
+    const affaire = intv.affaire || (sameDay.find((x) => x.affaire) || {}).affaire || "";
+    const sourceId = "prev_" + recurrenceId(intv.client, intv.date);
+    for (const tech of techs) {
+      if (await syncPointageEntry({ date: intv.date, tech, client: intv.client, detail, affaire, heures: opts.heures || HEURES_JOUR, sourceId, preserveExistingHours: opts.preserveExistingHours !== false })) count++;
+    }
+    return count;
+  }
+
+  if (intv.type === "Curatif") {
+    const detail = intv.sousType === "Installation" ? `Installation · ${intv.machine}` : intv.machine;
+    const sourceId = "cur_" + intv.id;
+    const h = opts.heures || Number(intv.heures) || HEURES_JOUR;
+    for (const tech of techs) {
+      if (await syncPointageEntry({ date: intv.date, tech, client: intv.client, detail, affaire: intv.affaire || "", heures: h, sourceId, preserveExistingHours: opts.preserveExistingHours === true })) count++;
+    }
+  }
+  return count;
+}
+
+async function editDossierAffaire(id) {
+  const intv = allInterventions.find((x) => x.id === id); if (!intv) return;
+  const val = prompt("N° d'Affaire Sage (Direction) — remplacer le N° auto ou saisir le N° Sage :", intv.affaire || "");
+  if (val === null) return;
+  const affaire = val.trim();
+  await safe(async () => {
+    await updateDoc(doc(db, "interventions", id), { affaire });
+    const badge = $("dossierAffaireBadge");
+    if (badge) {
+      if (affaire) { badge.textContent = "Aff. " + affaire; badge.classList.remove("hidden"); }
+      else { badge.textContent = ""; badge.classList.add("hidden"); }
+    }
+    // Met à jour le N° d'affaire sur tous les passages déjà synchronisés dans Présence
+    const updated = { ...intv, affaire };
+    for (const p of dossierData.passages || []) {
+      await syncPassageToPointage(updated, p);
+    }
+  }, "N° d'affaire mis à jour.");
+}
+
+async function syncMonthPointage() {
+  const ym = ptMonth;
+  toast("Synchronisation des interventions du mois…");
+  let synced = 0;
+  try {
+    const pool = [...allInterventions, ...archivedInterventions];
+    // 1. Curatifs simples du mois
+    for (const intv of pool.filter((x) => x.type === "Curatif" && !x.multiJours && String(x.date || "").startsWith(ym))) {
+      synced += await syncInterventionToPointage(intv, { preserveExistingHours: true });
+    }
+    // 2. Dossiers multi-jours (dépannages & installations) : on synchronise leurs passages du mois
+    for (const intv of pool.filter((x) => x.multiJours)) {
+      const snap = await getDocs(collection(db, "interventions", intv.id, "passages"));
+      for (const d of snap.docs) {
+        const p = d.data();
+        if (String(p.date || "").startsWith(ym)) {
+          if (await syncPassageToPointage(intv, p)) synced++;
+        }
+      }
+    }
+    // 3. Préventifs UNIQUEMENT s'ils sont clôturés (Terminé ou Archivé) dans le mois
+    const seenPrev = new Set();
+    for (const intv of pool.filter((x) => x.type === "Préventif" && (x.statut === "Terminé" || x.statut === "Archivé") && String(x.date || "").startsWith(ym))) {
+      const k = `${intv.client}||${intv.date}`;
+      if (seenPrev.has(k)) continue;
+      seenPrev.add(k);
+      synced += await syncInterventionToPointage(intv, { preserveExistingHours: true });
+    }
+    toast(synced ? `Synchronisation terminée : ${synced} entrée(s) mise(s) à jour.` : "Aucune intervention à synchroniser pour ce mois.", "success");
+  } catch (err) {
+    console.error("syncMonthPointage:", err);
+    toast("Synchronisation échouée : " + (err.code || err.message), "error");
+  }
+}
+
 // ---------------------------------------------------------------------
 // ÉCOUTEURS DÉLÉGUÉS (remplacent tous les onclick/onsubmit inline dynamiques)
 // ---------------------------------------------------------------------
@@ -2032,11 +2349,12 @@ document.addEventListener("click", (e) => {
     case "dossier-fiche": return genererFicheDossier(id, el.dataset.mode);
     case "dossier-delete": return supprimerDossier(id);
     case "dossier-restore": return restoreDossier(id);
+    case "dossier-affaire": return editDossierAffaire(id);
     case "doc-folder": docPath = [...docPath, el.dataset.name]; return renderDocs();
     case "doc-nav": docPath = el.dataset.path ? el.dataset.path.split("/") : []; docSearch = ""; if ($("docsSearch")) $("docsSearch").value = ""; return renderDocs();
     case "doc-refresh": docFiles = null; return loadDocs();
     case "zone-pill": zoneFilter[el.dataset.zone] = el.dataset.key; return renderZones();
-    case "zone-new": return openAddModalFor(el.dataset.type);
+    case "zone-new": return openAddModalFor(el.dataset.type, el.dataset.sousType);
     case "zone-fiche": return zoneFiche(id);
     case "zone-hist": historiqueFilter = el.dataset.client || ""; if ($("historiqueSearch")) $("historiqueSearch").value = historiqueFilter; renderHistorique(); return showView("historique");
     case "goto": return showView(el.dataset.view);
@@ -2055,6 +2373,7 @@ document.addEventListener("click", (e) => {
     case "pt-holiday": return isAdmin ? openHolidayModal(el.dataset.date) : toast("Seul l'administrateur marque les jours fériés.");
     case "pt-export": return exportPointage();
     case "pt-pdf": return exportPointagePdf();
+    case "pt-sync": return syncMonthPointage();
     case "del-piece":
       tempKitPieces = tempKitPieces.filter((p) => !(p.ref === ref && p.nom === nom));
       return afficherPiecesKitTemp();
