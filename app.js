@@ -1966,6 +1966,10 @@ function reportHTML(o) {
       if (aff && h.numero_affaire && String(h.numero_affaire).trim().toLowerCase() === aff.toLowerCase()) return true;
       return false;
     });
+    if (!aff) {
+      const fWithAff = matchedFIs.find((h) => h.numero_affaire);
+      if (fWithAff) aff = String(fWithAff.numero_affaire).trim();
+    }
     const fiList = [...new Set([...r.fisavs, ...matchedFIs.map((h) => h.numero_fisav)].filter(Boolean))];
     const fiHtml = fiList.length ? `<span style="color:#166534;font-weight:700">${esc(fiList.join(", "))}</span>` : '<span style="color:#94a3b8">—</span>';
     const affHtml = aff ? `<b>${esc(aff)}</b>` : '<span style="color:#94a3b8">—</span>';
@@ -2632,9 +2636,24 @@ function editHistoriqueAffaire(id) {
     currentValue: h.numero_affaire || "",
     dateStr: h.date_intervention,
     onSave: async (numero_affaire) => {
-      await safe(() => updateDoc(doc(db, "historique_interventions", id), {
-        numero_affaire, modifie_le: serverTimestamp(), modifie_par: currentUser.email
-      }), numero_affaire ? `N° d'affaire ${numero_affaire} enregistré sur la fiche.` : "N° d'affaire retiré.");
+      await safe(async () => {
+        await updateDoc(doc(db, "historique_interventions", id), {
+          numero_affaire, modifie_le: serverTimestamp(), modifie_par: currentUser.email
+        });
+        const linkedIds = Array.isArray(h.interventions_ids) ? h.interventions_ids : [];
+        for (const intvId of linkedIds) {
+          const intv = allInterventions.find((x) => x.id === intvId) || archivedInterventions.find((x) => x.id === intvId);
+          if (!intv) continue;
+          await updateDoc(doc(db, "interventions", intvId), { affaire: numero_affaire });
+          const updated = { ...intv, affaire: numero_affaire };
+          if (updated.multiJours) {
+            const snap = await getDocs(collection(db, "interventions", intvId, "passages"));
+            for (const d of snap.docs) await syncPassageToPointage(updated, d.data());
+          } else {
+            await syncInterventionToPointage(updated, { preserveExistingHours: true });
+          }
+        }
+      }, numero_affaire ? `N° d'affaire ${numero_affaire} enregistré et synchronisé.` : "N° d'affaire retiré.");
     }
   });
 }
