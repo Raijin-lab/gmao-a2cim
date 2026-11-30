@@ -1907,97 +1907,145 @@ function pointageCsv(list, feries, ym) {
 }
 
 // ----- Rapport mensuel imprimable (enregistré en PDF depuis la boîte d'impression) -----
-const WD_LETTER = ["D", "L", "M", "M", "J", "V", "S"];
-const WD_FULL = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const WD_LONG = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
+function gridCellContent(ent, holiday, ds, tech) {
+  const d = parseLocal(ds), dow = d.getDay();
+  if (dow === 0) return { text: "", cls: "cell-sunday" };
+  const hol = holiday;
+  const workEnt = (ent || []).filter((e) => e.type !== "absence");
+  const absEnt = (ent || []).filter((e) => e.type === "absence");
+  const sat = dow === 6;
+  const study = isStudySaturday(ds, hol, tech);
+
+  const absLabels = absEnt.map((e) => {
+    const m = String(e.motif || "").trim();
+    if (/malad/i.test(m)) return "MALADE";
+    if (/cong/i.test(m)) return "Congé";
+    if (/r[ée]cup/i.test(m)) return "Récup";
+    return m || "Absence";
+  });
+
+  const workLabels = [...new Set(workEnt.map((e) => (isAtelierEntry(e) ? "Atelier" : clientOf(e))).filter(Boolean))];
+
+  if (hol) {
+    if (workLabels.length > 0) return { text: `${workLabels.join(" / ")} / Férié`, cls: "cell-client" };
+    return { text: hol.libelle || "Férié", cls: "cell-holiday" };
+  }
+
+  if (study) {
+    if (workLabels.length > 0) return { text: workLabels.join(" / "), cls: "cell-client" };
+    return { text: "COURS", cls: "cell-cours" };
+  }
+
+  if (workLabels.length > 0) {
+    const all = [...workLabels, ...absLabels];
+    const isAtelier = workLabels.length === 1 && workLabels[0] === "Atelier" && absLabels.length === 0;
+    return { text: all.join(" / "), cls: isAtelier ? "cell-atelier" : "cell-client" };
+  }
+
+  if (absLabels.length > 0) {
+    const isSick = absLabels.some((l) => l === "MALADE");
+    return { text: absLabels.join(" / "), cls: isSick ? "cell-sick" : "cell-conge" };
+  }
+
+  if (sat) return { text: "Atelier", cls: "cell-atelier" };
+  return { text: "", cls: "cell-empty" };
+}
+
 const RP_CSS = `<style>
-.rp{page:report;font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:9.5px;width:100%;box-sizing:border-box}
-.rp-page1{display:flex;flex-direction:column;min-height:190mm;justify-content:space-between}
-.rp-banner{display:flex;justify-content:space-between;align-items:center;background:#1e3a8a;color:#fff;padding:10px 14px;border-radius:4px;margin-bottom:8px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp-banner-left h1{font-size:16px;font-weight:700;margin:0;letter-spacing:0.3px;text-transform:uppercase}
-.rp-banner-left p{margin:2px 0 0;font-size:9.5px;color:#dbeafe}
-.rp-banner-right{text-align:right;font-size:9.5px;line-height:1.4}
-.rp-banner-right .rp-period{font-size:13px;font-weight:700;text-transform:capitalize}
-.rp-kpis{display:flex;gap:8px;margin-bottom:8px}
-.rp-kpi{flex:1;border:1px solid #cbd5e1;border-left:3px solid #1e3a8a;background:#f8fafc;border-radius:3px;padding:5px 8px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp-kpi .k-lbl{font-size:7.5px;text-transform:uppercase;color:#475569;font-weight:700;letter-spacing:0.4px}
-.rp-kpi .k-val{font-size:14px;font-weight:700;color:#0f172a;margin-top:1px}
-.rp-kpi.k-depl{border-left-color:#2563eb;background:#eff6ff}
-.rp-kpi.k-depl .k-val{color:#1d4ed8}
-.rp-kpi.k-abs{border-left-color:#dc2626;background:#fef2f2}
-.rp-kpi.k-abs .k-val{color:#b91c1c}
-.rp h2{font-size:11px;font-weight:700;color:#1e3a8a;margin:8px 0 4px;border-bottom:1.5px solid #1e3a8a;padding-bottom:2px;text-transform:uppercase;letter-spacing:0.4px}
-.rp h3{font-size:10px;font-weight:700;color:#1e293b;margin:7px 0 3px}
-.rp table{display:table !important;border-collapse:collapse;width:100% !important}
-.rp th,.rp td{border:1px solid #94a3b8;padding:3px 5px;text-align:center;vertical-align:middle}
-.rp thead th{background:#1e3a8a;color:#fff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp thead th small{color:#dbeafe;font-weight:400}
-.rp tfoot th{background:#e2e8f0;color:#0f172a;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp tbody tr:nth-child(even){background:#f8fafc;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp td.l,.rp th.l{text-align:left}
-.rp table.rp-days{display:table !important;width:100% !important;table-layout:fixed;font-size:8px}
-.rp table.rp-days th,.rp table.rp-days td{padding:3px 1px;overflow:hidden;white-space:nowrap;border:1px solid #94a3b8}
-.rp table.rp-days td.l,.rp table.rp-days th.l{padding:3px 4px;font-size:8.5px;text-overflow:ellipsis}
-.rp table.rp-days thead th{background:#e2e8f0;color:#0f172a;font-size:7.5px;line-height:1.15}
-.rp table.rp-days thead th.rp-th-dark{background:#1e3a8a;color:#fff}
-.rp .we{background:#e2e8f0 !important;color:#64748b}
-.rp .hol{background:#ede9fe !important;color:#6d28d9;font-weight:700}
-.rp .dep{background:#dbeafe !important;color:#1e40af;font-weight:700}
-.rp .abs{background:#fee2e2 !important;color:#b91c1c;font-weight:700}
-.rp .full{background:#dcfce7 !important;color:#166534;font-weight:700}
-.rp .etu{background:#ccfbf1 !important;color:#115e59;font-weight:700}
-.rp .we,.rp .hol,.rp .dep,.rp .abs,.rp .full,.rp .etu{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp small{font-size:7.5px;color:#475569}
-.rp .rp-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:8px;color:#334155;margin-top:6px;padding:4px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.rp .rp-swatch{display:inline-block;width:10px;height:10px;border:1px solid #94a3b8;vertical-align:middle;margin-right:3px;border-radius:2px}
-.rp .note{font-size:8.5px;color:#334155;margin-top:6px;line-height:1.35}
-.rp .rp-block{break-inside:avoid;page-break-inside:avoid;margin-bottom:6px}
-.rp .sig{margin-top:12px;break-inside:avoid;page-break-inside:avoid}
-.rp .sig td{height:48px;text-align:left;vertical-align:top;font-size:9px;width:50%;padding:6px 8px;background:#fff !important}
-.rp .brk{page-break-before:always;break-before:page}
+@page { size: A4 landscape; margin: 6mm; }
+.rp { page: report; font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 8px; width: 100%; box-sizing: border-box; }
+.rp-page1 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-after: always; break-after: page; }
+.rp-banner { display: flex; justify-content: space-between; align-items: center; background: #1e3a8a; color: #fff; padding: 6px 12px; border-radius: 4px; margin-bottom: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp-banner-left h1 { font-size: 13px; font-weight: 700; margin: 0; letter-spacing: 0.3px; text-transform: uppercase; }
+.rp-banner-left p { margin: 1px 0 0; font-size: 8px; color: #dbeafe; }
+.rp-banner-right { text-align: right; font-size: 8px; line-height: 1.3; }
+.rp-banner-right .rp-period { font-size: 11px; font-weight: 700; text-transform: capitalize; }
+
+/* TABLEAU TEST3 (Page 1) */
+.rp table.pt-grid { width: 100% !important; border-collapse: collapse; table-layout: fixed; font-size: 8px; flex: 1; }
+.rp table.pt-grid th, .rp table.pt-grid td { border: 1px solid #475569; padding: 1.5px 3px; text-align: center; vertical-align: middle; box-sizing: border-box; }
+.rp table.pt-grid thead th { background: #e2e8f0; color: #0f172a; font-weight: 700; font-size: 8.5px; text-transform: uppercase; height: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid thead th.col-jours { width: 14%; text-align: left; background: #cbd5e1; }
+.rp table.pt-grid td.cell-day { text-align: left; font-weight: 700; background: #f8fafc; white-space: nowrap; padding-left: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid tr.row-sunday td { background: #475569 !important; color: #fff; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; border-color: #334155; }
+.rp table.pt-grid tr.row-holiday td { background: #c6e0b4 !important; color: #166534; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid td.cell-client { background: #fff !important; font-weight: 700; color: #0f172a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid td.cell-atelier { background: #f8fafc !important; color: #334155; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid td.cell-sick { background: #fee2e2 !important; color: #991b1b; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid td.cell-conge { background: #fef3c7 !important; color: #92400e; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.pt-grid td.cell-cours { background: #ccfbf1 !important; color: #115e59; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+.rp .rp-legend-line { display: flex; justify-content: space-between; align-items: center; font-size: 7.5px; color: #334155; margin-top: 3px; padding: 2px 6px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp .rp-swatch { display: inline-block; width: 8px; height: 8px; border: 1px solid #94a3b8; vertical-align: middle; margin-right: 3px; border-radius: 2px; }
+
+/* PAGE 2 : 2 COLONNES */
+.rp-page2 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-before: always; break-before: page; }
+.rp-grid2 { display: flex; gap: 8px; width: 100%; flex: 1; min-height: 0; }
+.rp-col-left { width: 48%; display: flex; flex-direction: column; overflow: hidden; }
+.rp-col-right { width: 52%; display: flex; flex-direction: column; overflow: hidden; }
+.rp h2 { font-size: 9px; font-weight: 700; color: #1e3a8a; margin: 3px 0 2px; border-bottom: 1.5px solid #1e3a8a; padding-bottom: 1px; text-transform: uppercase; letter-spacing: 0.3px; }
+.rp h3 { font-size: 8px; font-weight: 700; color: #1e293b; margin: 2px 0 1px; }
+
+.rp table.sub-table { width: 100% !important; border-collapse: collapse; font-size: 7.5px; margin-bottom: 3px; }
+.rp table.sub-table th, .rp table.sub-table td { border: 1px solid #94a3b8; padding: 1.5px 3px; text-align: center; vertical-align: middle; }
+.rp table.sub-table thead th { background: #1e3a8a; color: #fff; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.sub-table td.l, .rp table.sub-table th.l { text-align: left; }
+.rp table.sub-table tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.sub-table tfoot th { background: #e2e8f0; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+.rp-kpis { display: flex; gap: 5px; margin-bottom: 4px; }
+.rp-kpi { flex: 1; border: 1px solid #cbd5e1; border-left: 3px solid #1e3a8a; background: #f8fafc; border-radius: 3px; padding: 2px 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp-kpi .k-lbl { font-size: 6.5px; text-transform: uppercase; color: #475569; font-weight: 700; }
+.rp-kpi .k-val { font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 1px; }
+.rp-kpi.k-depl { border-left-color: #2563eb; background: #eff6ff; }
+.rp-kpi.k-depl .k-val { color: #1d4ed8; }
+.rp-kpi.k-abs { border-left-color: #dc2626; background: #fef2f2; }
+.rp-kpi.k-abs .k-val { color: #b91c1c; }
+
+.rp table.sig-box { width: 100% !important; border-collapse: collapse; margin-top: 4px; }
+.rp table.sig-box td { border: 1px solid #94a3b8; height: 36px; width: 50%; vertical-align: top; padding: 3px 6px; font-size: 7.5px; background: #fff !important; }
 </style>`;
 
 function reportHTML(o) {
   const { ym, techs, days, docs, feries, list, today, historique = [] } = o;
   const [y, m] = ym.split("-").map(Number);
   const monthLabel = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-  const half = HEURES_JOUR / 2;
   const sums = techs.map((t) => ({ tech: t, ...techSummary(t, days, docs, feries, today) }));
   const T = sums.reduce((a, s) => ({ worked: a.worked + s.worked, abs: a.abs + s.abs, joursTrav: a.joursTrav + s.joursTrav, joursNormaux: a.joursNormaux + s.joursNormaux, deplacements: a.deplacements + s.deplacements }), { worked: 0, abs: 0, joursTrav: 0, joursNormaux: 0, deplacements: 0 });
   const absDays = (h) => fmtH(q4(h / HEURES_JOUR));
 
-  const sumRows = sums.map((s) => `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)}</td><td>${fmtH(s.joursNormaux)}</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)} h</td><td>${s.abs ? absDays(s.abs) : "0"}${s.abs ? `<br><small>${Object.entries(s.motifs).map(([mo, h]) => `${esc(mo)} ${absDays(h)} j`).join(" · ")}</small>` : ""}</td></tr>`).join("");
-  const feriesList = days.filter((ds) => feries[ds]).map((ds) => `${fmtDate(ds)} (${esc(feries[ds].libelle || "férié")})`).join(" · ");
+  // --- PAGE 1 : Tableau format test3.pdf (Jours en lignes, Techniciens en colonnes) ---
+  const theadTechs = techs.map((t) => `<th>${esc(t)}</th>`).join("");
+  const tableRows = days.map((ds) => {
+    const d = parseLocal(ds), dow = d.getDay();
+    const dayLabel = `${WD_LONG[dow]} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`;
+    const hol = feries[ds];
+    const isSun = dow === 0;
 
-  const head = days.map((ds) => { const d = parseLocal(ds); return `<th class="${feries[ds] ? "hol" : isWeekend(ds) ? "we" : ""}">${d.getDate()}<br>${WD_LETTER[d.getDay()]}</th>`; }).join("");
-  const gridRows = sums.map((s) => {
-    const cells = days.map((ds) => {
-      const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds, s.tech), t = dayTotals(ent), di = deplacementInfo(ent), refH = dayRefHours(ds);
-      let text = "", cls = feries[ds] ? "hol" : isSunday(ds) ? "we" : "";
-      if (t.worked > 0) { text = fmtH(t.worked) + (di.deplacement ? "D" : "") + (t.abs ? "+A" : ""); cls = di.deplacement ? "dep" : "full"; }
-      else if (t.abs > 0) { text = t.abs >= refH ? "A" : "A" + fmtH(t.abs); cls = "abs"; }
-      else if (feries[ds]) text = "F";
-      else if (isStudySaturday(ds, feries[ds], s.tech)) { text = "E"; cls = "etu"; }
-      return `<td class="${cls}">${text}</td>`;
+    let rowCls = isSun ? ' class="row-sunday"' : hol ? ' class="row-holiday"' : "";
+    const cells = techs.map((tech) => {
+      const ent = effectiveEntries(docs[`${ds}__${tech}`], hol, ds, tech);
+      const c = gridCellContent(ent, hol, ds, tech);
+      return `<td class="${c.cls}">${esc(c.text)}</td>`;
     }).join("");
-    return `<tr><td class="l"><b>${esc(s.tech)}</b></td>${cells}<td><b>${fmtH(s.worked)}</b></td><td><b>${s.deplacements}</b></td></tr>`;
-  }).join("");
-  const dayFoot = days.map((ds) => {
-    const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds, tech)).worked, 0);
-    return `<th>${tot ? fmtH(tot) : ""}</th>`;
+
+    return `<tr${rowCls}><td class="cell-day">${dayLabel}</td>${cells}</tr>`;
   }).join("");
 
-  const detail = sums.map((s) => {
+  // --- PAGE 2 : Colonne GAUCHE (Détail déplacements) ---
+  const deplacementBlocks = sums.map((s) => {
     const lines = days.map((ds) => {
       const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds, s.tech), di = deplacementInfo(ent);
       if (!di.deplacement) return "";
-      const what = di.clients.map((c) => `${esc(c.nom)} ${fmtH(c.heures)} h`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
-      return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td class="l">${esc(di.reason)}</td></tr>`;
+      const what = di.clients.map((c) => `${esc(c.nom)} (${fmtH(c.heures)} h)`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
+      return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td>${fmtH(di.clientHeures)} h</td></tr>`;
     }).filter(Boolean);
-    return lines.length ? `<div class="rp-block"><h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table><thead><tr><th class="l" style="width:20%">Date</th><th class="l">Client(s)</th><th class="l" style="width:32%">Motif</th></tr></thead><tbody>${lines.join("")}</tbody></table></div>` : "";
-  }).join("") || '<p class="note">Aucun déplacement ce mois-ci.</p>';
+    return lines.length ? `<div style="margin-bottom:3px"><h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table class="sub-table"><thead><tr><th class="l" style="width:28%">Date</th><th class="l">Client(s)</th><th style="width:14%">Heures</th></tr></thead><tbody>${lines.join("")}</tbody></table></div>` : "";
+  }).join("") || '<p style="font-size:7.5px;color:#64748b;font-style:italic">Aucun déplacement enregistré ce mois-ci.</p>';
 
+  // --- PAGE 2 : Colonne DROITE (Chantiers + Récap technicien + Visa) ---
   const ch = chantierSummary(list);
-  const hasAnyEstime = list.some((d) => (d.entrees || []).some((e) => e.statut === "estime"));
   const chRows = ch.map((r) => {
     const cleanLabel = r.label.replace(/\s*\[Aff\.[^\]]*\]\s*$/, "");
     let aff = r.affaire || "";
@@ -2015,52 +2063,94 @@ function reportHTML(o) {
     const fiList = [...new Set([...r.fisavs, ...matchedFIs.map((h) => h.numero_fisav)].filter(Boolean))];
     const fiHtml = fiList.length ? `<span style="color:#166534;font-weight:700">${esc(fiList.join(", "))}</span>` : '<span style="color:#94a3b8">—</span>';
     const affHtml = aff ? `<b>${esc(aff)}</b>` : '<span style="color:#94a3b8">—</span>';
-    const estMark = r.hasEstime ? ' <small style="color:#b45309;font-weight:700">(est.)</small>' : "";
-    return `<tr><td class="l">${esc(cleanLabel)}${estMark}</td><td>${affHtml}</td><td>${fiHtml}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td><td class="l">${Object.entries(r.byTech).sort((p, q) => q[1] - p[1]).map(([n, h]) => `${esc(n)} ${fmtH(h)} h`).join(" · ")}</td></tr>`;
+    return `<tr><td class="l">${esc(cleanLabel)}</td><td>${affHtml}</td><td>${fiHtml}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td></tr>`;
   }).join("");
 
-  const dayW = ((81) / days.length).toFixed(3);
+  const recapRows = sums.map((s) => {
+    const coursNote = (s.tech && Array.isArray(appSettings.etudes_samedi) && appSettings.etudes_samedi.includes(s.tech)) ? ' <small style="color:#0d9488">(Cours)</small>' : "";
+    return `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)} j</td><td>${fmtH(s.joursNormaux)} j</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)} h</td><td>${s.abs ? absDays(s.abs) + " j" : "0"}${coursNote}</td></tr>`;
+  }).join("");
+
   return `${RP_CSS}<div class="rp">
+<!-- PAGE 1 : TABLEAU OFFICIEL CONFORME COMPTABILITÉ (STYLE TEST3) -->
 <div class="rp-page1">
   <div>
     <div class="rp-banner">
-      <div class="rp-banner-left"><h1>A2CIM — Suivi de Présence &amp; Déplacements</h1><p>Direction Technique &amp; Service SAV · Relevé mensuel officiel</p></div>
+      <div class="rp-banner-left"><h1>A2CIM — Relevé Mensuel de Présence &amp; Affectations</h1><p>Feuille d'émargement officielle de l'équipe technique · Conforme comptabilité</p></div>
       <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Édité le ${new Date().toLocaleDateString("fr-FR")}</div></div>
     </div>
+    <table class="pt-grid">
+      <thead>
+        <tr>
+          <th class="col-jours">Jours</th>
+          ${theadTechs}
+        </tr>
+      </thead>
+      <tbody>
+        ${tableRows}
+      </tbody>
+    </table>
+  </div>
+  <div class="rp-legend-line">
+    <span><b>Légende :</b></span>
+    <span><span class="rp-swatch" style="background:#fff"></span><b>Client</b> = Chantier extérieur</span>
+    <span><span class="rp-swatch" style="background:#f8fafc"></span><b>Atelier</b> = Maintenance interne</span>
+    <span><span class="rp-swatch" style="background:#c6e0b4"></span><b>Férié</b> = Férié chômé</span>
+    <span><span class="rp-swatch" style="background:#ccfbf1"></span><b>COURS</b> = Études samedi</span>
+    <span><span class="rp-swatch" style="background:#fee2e2"></span><b>MALADE</b> = Arrêt maladie</span>
+    <span><span class="rp-swatch" style="background:#fef3c7"></span><b>Congé / Récup</b></span>
+    <span><span class="rp-swatch" style="background:#475569"></span><b>Dimanche</b> = Repos</span>
+  </div>
+</div>
+
+<!-- PAGE 2 : DÉTAIL DÉPLACEMENTS, CHANTIERS & RÉCAPITULATIF SUR UNE SEULE PAGE -->
+<div class="rp-page2">
+  <div>
+    <div class="rp-banner">
+      <div class="rp-banner-left"><h1>A2CIM — Relevé des Déplacements &amp; Chantiers</h1><p>Synthèse comptable mensuelle : paniers de déplacement, heures par client et validation</p></div>
+      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)} · Page 2</div><div>Direction Technique</div></div>
+    </div>
+
     <div class="rp-kpis">
       <div class="rp-kpi"><div class="k-lbl">Jours travaillés</div><div class="k-val">${fmtH(T.joursTrav)} j</div></div>
-      <div class="rp-kpi"><div class="k-lbl">Jours normaux</div><div class="k-val">${fmtH(T.joursNormaux)} j</div></div>
+      <div class="rp-kpi"><div class="k-lbl">Jours normaux (atelier)</div><div class="k-val">${fmtH(T.joursNormaux)} j</div></div>
       <div class="rp-kpi k-depl"><div class="k-lbl">Déplacements (Paniers)</div><div class="k-val">${T.deplacements}</div></div>
       <div class="rp-kpi"><div class="k-lbl">Total heures</div><div class="k-val">${fmtH(T.worked)} h</div></div>
       <div class="rp-kpi k-abs"><div class="k-lbl">Absences</div><div class="k-val">${absDays(T.abs)} j</div></div>
     </div>
-    <h2>1. Récapitulatif par technicien</h2>
-    <table><thead><tr><th class="l" style="width:22%">Technicien</th><th>Jours travaillés</th><th>dont jours normaux<br><small>(sans déplacement)</small></th><th>Déplacements<br><small>(hors atelier)</small></th><th>Heures travaillées</th><th>Absences (jours)</th></tr></thead>
-    <tbody>${sumRows}</tbody><tfoot><tr><th class="l">TOTAL ÉQUIPE</th><th>${fmtH(T.joursTrav)}</th><th>${fmtH(T.joursNormaux)}</th><th>${T.deplacements}</th><th>${fmtH(T.worked)} h</th><th>${absDays(T.abs)}</th></tr></tfoot></table>
-    <h2>2. Tableau complet des jours — ${esc(monthLabel)}</h2>
-    <table class="rp-days"><colgroup><col style="width:11%">${days.map(() => `<col style="width:${dayW}%">`).join("")}<col style="width:4.5%"><col style="width:3.5%"></colgroup><thead><tr><th class="l rp-th-dark">Technicien</th>${head}<th class="rp-th-dark">Total h</th><th class="rp-th-dark">Dépl.</th></tr></thead><tbody>${gridRows}</tbody><tfoot><tr><th class="l">Total h / jour</th>${dayFoot}<th>${fmtH(T.worked)}</th><th>${T.deplacements}</th></tr></tfoot></table>
-    <div class="rp-legend">
-      <span><span class="rp-swatch full"></span>Journée normale (h)</span>
-      <span><span class="rp-swatch dep"></span><b>D</b> = Déplacement (panier)</span>
-      <span><span class="rp-swatch abs"></span><b>A</b> = Absence (A4 = ½ j)</span>
-      <span><span class="rp-swatch hol"></span><b>F</b> = Jour férié</span>
-      <span><span class="rp-swatch etu"></span><b>E</b> = Études / Formation</span>
-      <span><span class="rp-swatch we"></span>Week-end</span>
-      ${feriesList ? `<span><b>Fériés :</b> ${feriesList}</span>` : ""}
+
+    <div class="rp-grid2">
+      <!-- COLONNE GAUCHE (48%) : DÉTAIL DES DÉPLACEMENTS (PANIERS REPAS) -->
+      <div class="rp-col-left">
+        <h2>1. Détail des Déplacements (Paniers repas)</h2>
+        <div style="font-size:7px;color:#64748b;margin-bottom:3px">Critère panier : plus de 4 h chez un client ou 2 clients dans la même journée.</div>
+        ${deplacementBlocks}
+      </div>
+
+      <!-- COLONNE DROITE (52%) : CHANTIERS & FI + RÉCAPITULATIF PAR TECHNICIEN + SIGNATURES -->
+      <div class="rp-col-right">
+        <h2>2. Heures par Client / Chantier &amp; N° FI Validées</h2>
+        <table class="sub-table">
+          <thead><tr><th class="l">Client · Chantier</th><th style="width:18%">N° Affaire</th><th style="width:20%">N° FI</th><th style="width:12%">Heures</th><th style="width:10%">Jours</th></tr></thead>
+          <tbody>${chRows || '<tr><td colspan="5" class="l" style="font-style:italic;color:#64748b">Aucun chantier externe.</td></tr>'}</tbody>
+        </table>
+
+        <h2>3. Récapitulatif par Technicien</h2>
+        <table class="sub-table">
+          <thead><tr><th class="l">Technicien</th><th>Jours trav.</th><th>Normaux</th><th>Dépl.</th><th>Total h</th><th>Absences</th></tr></thead>
+          <tbody>${recapRows}</tbody>
+          <tfoot><tr><th class="l">TOTAL ÉQUIPE</th><th>${fmtH(T.joursTrav)} j</th><th>${fmtH(T.joursNormaux)} j</th><th>${T.deplacements}</th><th>${fmtH(T.worked)} h</th><th>${absDays(T.abs)} j</th></tr></tfoot>
+        </table>
+
+        <table class="sig-box">
+          <tr>
+            <td><b>Établi par : Service SAV A2CIM</b><br><span style="font-size:7px;color:#64748b">Date : ${new Date().toLocaleDateString("fr-FR")}</span></td>
+            <td><b>Visa Comptabilité / Direction</b><br><span style="font-size:7px;color:#64748b">Date :</span></td>
+          </tr>
+        </table>
+      </div>
     </div>
   </div>
-</div>
-<div class="brk"></div>
-<div class="rp-banner" style="padding:7px 12px;margin-bottom:6px">
-  <div class="rp-banner-left"><h1 style="font-size:13px">A2CIM — Détail des Déplacements &amp; Chantiers</h1></div>
-  <div class="rp-banner-right"><div class="rp-period" style="font-size:11px">${esc(monthLabel)} · Page 2</div></div>
-</div>
-<h2>3. Détail des déplacements (hors atelier)</h2>${detail}
-<div class="rp-block">
-<h2>4. Heures par client / chantier, N° d'Affaire &amp; N° FI validées</h2>
-${chRows ? `<table><thead><tr><th class="l">Client · chantier</th><th style="width:13%">N° d'Affaire</th><th style="width:15%">N° FI (Validé)</th><th style="width:8%">Heures</th><th style="width:6%">Jours</th><th class="l" style="width:28%">Techniciens</th></tr></thead><tbody>${chRows}</tbody></table>` : '<p class="note">Aucune heure saisie.</p>'}
-${hasAnyEstime ? '<p class="note" style="color:#b45309;font-weight:700">⚠ Attention : certaines lignes comportent des heures estimées (est.) non encore confirmées manuellement.</p>' : ""}<p class="note"><b>Règle de calcul :</b> une journée compte comme déplacement lorsque le technicien passe plus d'une demi-journée (plus de ${fmtH(half)} h) chez un client, ou intervient chez 2 clients ou plus dans la même journée. Le travail uniquement en atelier compte comme journée normale. Journée de référence : ${fmtH(HEURES_JOUR)} h (lun–ven) et ${fmtH(HEURES_SAMEDI)} h (samedi 9h–12h) ; jours travaillés arrondis au quart de journée.</p>
-<table class="sig"><tr><td><b>Établi par :</b><br>Date :</td><td><b>Visa du responsable :</b><br>Date :</td></tr></table>
 </div>
 </div>`;
 }
@@ -2464,7 +2554,6 @@ function openDayModal(tech, ds) {
     }
   });
 }
-
 function openHolidayModal(ds) {
   const old = $("ptHolidayModal"); if (old) old.remove();
   const today = localDateStr();
@@ -3045,7 +3134,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v63", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v64", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
