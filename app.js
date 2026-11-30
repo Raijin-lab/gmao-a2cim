@@ -1908,6 +1908,7 @@ function pointageCsv(list, feries, ym) {
 
 // ----- Rapport mensuel imprimable (enregistré en PDF depuis la boîte d'impression) -----
 const WD_LONG = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
+const WD_FULL = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 function gridCellContent(ent, holiday, ds, tech) {
   const d = parseLocal(ds), dow = d.getDay();
   if (dow === 0) return { text: "", cls: "cell-sunday" };
@@ -3134,7 +3135,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v64", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v65", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
