@@ -1,6 +1,6 @@
 // GMAO A2CIM - Service Worker
 // Incrémenter VERSION à chaque déploiement pour renouveler les caches.
-const VERSION = 'v65';
+const VERSION = 'v66';
 const SHELL_CACHE = `gmao-shell-${VERSION}`;
 const CDN_CACHE = `gmao-cdn-${VERSION}`;
 

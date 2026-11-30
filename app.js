@@ -1956,14 +1956,14 @@ function gridCellContent(ent, holiday, ds, tech) {
 const RP_CSS = `<style>
 @page { size: A4 landscape; margin: 6mm; }
 .rp { page: report; font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 8px; width: 100%; box-sizing: border-box; }
-.rp-page1 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-after: always; break-after: page; }
-.rp-banner { display: flex; justify-content: space-between; align-items: center; background: #1e3a8a; color: #fff; padding: 6px 12px; border-radius: 4px; margin-bottom: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp-banner { display: flex; justify-content: space-between; align-items: center; background: #1e3a8a; color: #fff; padding: 5px 12px; border-radius: 4px; margin-bottom: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp-banner-left h1 { font-size: 13px; font-weight: 700; margin: 0; letter-spacing: 0.3px; text-transform: uppercase; }
 .rp-banner-left p { margin: 1px 0 0; font-size: 8px; color: #dbeafe; }
 .rp-banner-right { text-align: right; font-size: 8px; line-height: 1.3; }
 .rp-banner-right .rp-period { font-size: 11px; font-weight: 700; text-transform: capitalize; }
 
-/* TABLEAU TEST3 (Page 1) */
+/* PAGE 1 : GRILLE TEST3 (195mm max) */
+.rp-page1 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-after: always; break-after: page; }
 .rp table.pt-grid { width: 100% !important; border-collapse: collapse; table-layout: fixed; font-size: 8px; flex: 1; }
 .rp table.pt-grid th, .rp table.pt-grid td { border: 1px solid #475569; padding: 1.5px 3px; text-align: center; vertical-align: middle; box-sizing: border-box; }
 .rp table.pt-grid thead th { background: #e2e8f0; color: #0f172a; font-weight: 700; font-size: 8.5px; text-transform: uppercase; height: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -1980,32 +1980,38 @@ const RP_CSS = `<style>
 .rp .rp-legend-line { display: flex; justify-content: space-between; align-items: center; font-size: 7.5px; color: #334155; margin-top: 3px; padding: 2px 6px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .rp-swatch { display: inline-block; width: 8px; height: 8px; border: 1px solid #94a3b8; vertical-align: middle; margin-right: 3px; border-radius: 2px; }
 
-/* PAGE 2 : 2 COLONNES */
-.rp-page2 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-before: always; break-before: page; }
-.rp-grid2 { display: flex; gap: 8px; width: 100%; flex: 1; min-height: 0; }
-.rp-col-left { width: 48%; display: flex; flex-direction: column; overflow: hidden; }
-.rp-col-right { width: 52%; display: flex; flex-direction: column; overflow: hidden; }
-.rp h2 { font-size: 9px; font-weight: 700; color: #1e3a8a; margin: 3px 0 2px; border-bottom: 1.5px solid #1e3a8a; padding-bottom: 1px; text-transform: uppercase; letter-spacing: 0.3px; }
-.rp h3 { font-size: 8px; font-weight: 700; color: #1e293b; margin: 2px 0 1px; }
+/* PAGE 2 : TOUS LES DÉPLACEMENTS SUR 1 SEULE PAGE EN 3 COLONNES COMPACTES */
+.rp-page2 { display: flex; flex-direction: column; height: 195mm; justify-content: flex-start; page-break-before: always; break-before: page; page-break-after: always; break-after: page; }
+.rp-depl-grid { column-count: 3; column-gap: 8mm; width: 100%; flex: 1; }
+.rp-tech-block { break-inside: avoid; page-break-inside: avoid; margin-bottom: 5px; }
+.rp-tech-block h3 { font-size: 8px; font-weight: 700; color: #1e3a8a; margin: 0 0 2px; padding: 2px 5px; background: #eff6ff; border-left: 3px solid #1e3a8a; border-radius: 2px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.depl-table { width: 100% !important; border-collapse: collapse; font-size: 7.5px; margin-bottom: 2px; }
+.rp table.depl-table th, .rp table.depl-table td { border: 1px solid #cbd5e1; padding: 1.5px 3px; text-align: center; }
+.rp table.depl-table thead th { background: #f1f5f9; color: #334155; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.depl-table td.l { text-align: left; }
+.rp table.depl-table tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
-.rp table.sub-table { width: 100% !important; border-collapse: collapse; font-size: 7.5px; margin-bottom: 3px; }
-.rp table.sub-table th, .rp table.sub-table td { border: 1px solid #94a3b8; padding: 1.5px 3px; text-align: center; vertical-align: middle; }
-.rp table.sub-table thead th { background: #1e3a8a; color: #fff; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.rp table.sub-table td.l, .rp table.sub-table th.l { text-align: left; }
-.rp table.sub-table tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.rp table.sub-table tfoot th { background: #e2e8f0; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-
-.rp-kpis { display: flex; gap: 5px; margin-bottom: 4px; }
-.rp-kpi { flex: 1; border: 1px solid #cbd5e1; border-left: 3px solid #1e3a8a; background: #f8fafc; border-radius: 3px; padding: 2px 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* PAGE 3 : CHANTIERS & RÉCAPITULATIF SUR 1 SEULE PAGE */
+.rp-page3 { display: flex; flex-direction: column; height: 195mm; justify-content: space-between; page-break-before: always; break-before: page; }
+.rp-kpis { display: flex; gap: 6px; margin-bottom: 6px; }
+.rp-kpi { flex: 1; border: 1px solid #cbd5e1; border-left: 3px solid #1e3a8a; background: #f8fafc; border-radius: 3px; padding: 3px 6px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp-kpi .k-lbl { font-size: 6.5px; text-transform: uppercase; color: #475569; font-weight: 700; }
-.rp-kpi .k-val { font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 1px; }
+.rp-kpi .k-val { font-size: 12px; font-weight: 700; color: #0f172a; margin-top: 1px; }
 .rp-kpi.k-depl { border-left-color: #2563eb; background: #eff6ff; }
 .rp-kpi.k-depl .k-val { color: #1d4ed8; }
 .rp-kpi.k-abs { border-left-color: #dc2626; background: #fef2f2; }
 .rp-kpi.k-abs .k-val { color: #b91c1c; }
 
-.rp table.sig-box { width: 100% !important; border-collapse: collapse; margin-top: 4px; }
-.rp table.sig-box td { border: 1px solid #94a3b8; height: 36px; width: 50%; vertical-align: top; padding: 3px 6px; font-size: 7.5px; background: #fff !important; }
+.rp h2 { font-size: 9.5px; font-weight: 700; color: #1e3a8a; margin: 4px 0 3px; border-bottom: 1.5px solid #1e3a8a; padding-bottom: 1px; text-transform: uppercase; letter-spacing: 0.3px; }
+.rp table.main-sub { width: 100% !important; border-collapse: collapse; font-size: 8px; margin-bottom: 6px; }
+.rp table.main-sub th, .rp table.main-sub td { border: 1px solid #94a3b8; padding: 3px 5px; text-align: center; vertical-align: middle; }
+.rp table.main-sub thead th { background: #1e3a8a; color: #fff; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.main-sub td.l, .rp table.main-sub th.l { text-align: left; }
+.rp table.main-sub tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp table.main-sub tfoot th { background: #e2e8f0; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+.rp table.sig-box { width: 100% !important; border-collapse: collapse; margin-top: 6px; }
+.rp table.sig-box td { border: 1px solid #94a3b8; height: 42px; width: 50%; vertical-align: top; padding: 4px 8px; font-size: 8px; background: #fff !important; }
 </style>`;
 
 function reportHTML(o) {
@@ -2016,7 +2022,7 @@ function reportHTML(o) {
   const T = sums.reduce((a, s) => ({ worked: a.worked + s.worked, abs: a.abs + s.abs, joursTrav: a.joursTrav + s.joursTrav, joursNormaux: a.joursNormaux + s.joursNormaux, deplacements: a.deplacements + s.deplacements }), { worked: 0, abs: 0, joursTrav: 0, joursNormaux: 0, deplacements: 0 });
   const absDays = (h) => fmtH(q4(h / HEURES_JOUR));
 
-  // --- PAGE 1 : Tableau format test3.pdf (Jours en lignes, Techniciens en colonnes) ---
+  // --- PAGE 1 : Tableau Présence (style test3.pdf : 31 jours x 6 techniciens) ---
   const theadTechs = techs.map((t) => `<th>${esc(t)}</th>`).join("");
   const tableRows = days.map((ds) => {
     const d = parseLocal(ds), dow = d.getDay();
@@ -2034,7 +2040,7 @@ function reportHTML(o) {
     return `<tr${rowCls}><td class="cell-day">${dayLabel}</td>${cells}</tr>`;
   }).join("");
 
-  // --- PAGE 2 : Colonne GAUCHE (Détail déplacements) ---
+  // --- PAGE 2 : 1. DÉTAIL DES DÉPLACEMENTS (PANIERS) POUR TOUTE L'ÉQUIPE (3 colonnes compactes) ---
   const deplacementBlocks = sums.map((s) => {
     const lines = days.map((ds) => {
       const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds, s.tech), di = deplacementInfo(ent);
@@ -2042,10 +2048,10 @@ function reportHTML(o) {
       const what = di.clients.map((c) => `${esc(c.nom)} (${fmtH(c.heures)} h)`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
       return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td>${fmtH(di.clientHeures)} h</td></tr>`;
     }).filter(Boolean);
-    return lines.length ? `<div style="margin-bottom:3px"><h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table class="sub-table"><thead><tr><th class="l" style="width:28%">Date</th><th class="l">Client(s)</th><th style="width:14%">Heures</th></tr></thead><tbody>${lines.join("")}</tbody></table></div>` : "";
-  }).join("") || '<p style="font-size:7.5px;color:#64748b;font-style:italic">Aucun déplacement enregistré ce mois-ci.</p>';
+    return lines.length ? `<div class="rp-tech-block"><h3>${esc(s.tech)} : ${lines.length} déplacement(s)</h3><table class="depl-table"><thead><tr><th class="l" style="width:34%">Date</th><th class="l">Client(s)</th><th style="width:14%">Heures</th></tr></thead><tbody>${lines.join("")}</tbody></table></div>` : "";
+  }).join("") || '<p style="font-size:8px;color:#64748b;font-style:italic">Aucun déplacement enregistré ce mois-ci.</p>';
 
-  // --- PAGE 2 : Colonne DROITE (Chantiers + Récap technicien + Visa) ---
+  // --- PAGE 3 : 2. CHANTIERS / N° FI & 3. RÉCAPITULATIF ÉQUIPE + SIGNATURES ---
   const ch = chantierSummary(list);
   const chRows = ch.map((r) => {
     const cleanLabel = r.label.replace(/\s*\[Aff\.[^\]]*\]\s*$/, "");
@@ -2064,7 +2070,8 @@ function reportHTML(o) {
     const fiList = [...new Set([...r.fisavs, ...matchedFIs.map((h) => h.numero_fisav)].filter(Boolean))];
     const fiHtml = fiList.length ? `<span style="color:#166534;font-weight:700">${esc(fiList.join(", "))}</span>` : '<span style="color:#94a3b8">—</span>';
     const affHtml = aff ? `<b>${esc(aff)}</b>` : '<span style="color:#94a3b8">—</span>';
-    return `<tr><td class="l">${esc(cleanLabel)}</td><td>${affHtml}</td><td>${fiHtml}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td></tr>`;
+    const techListStr = Object.entries(r.byTech).sort((x, y) => y[1] - x[1]).map(([n, h]) => `${esc(n)} (${fmtH(h)} h)`).join(" · ");
+    return `<tr><td class="l">${esc(cleanLabel)}</td><td>${affHtml}</td><td>${fiHtml}</td><td><b>${fmtH(r.total)} h</b></td><td>${r.days}</td><td class="l">${techListStr}</td></tr>`;
   }).join("");
 
   const recapRows = sums.map((s) => {
@@ -2073,12 +2080,12 @@ function reportHTML(o) {
   }).join("");
 
   return `${RP_CSS}<div class="rp">
-<!-- PAGE 1 : TABLEAU OFFICIEL CONFORME COMPTABILITÉ (STYLE TEST3) -->
+<!-- FEUILLE 1 : TABLEAU OFFICIEL CONFORME COMPTABILITÉ (STYLE TEST3) -->
 <div class="rp-page1">
   <div>
     <div class="rp-banner">
       <div class="rp-banner-left"><h1>A2CIM — Relevé Mensuel de Présence &amp; Affectations</h1><p>Feuille d'émargement officielle de l'équipe technique · Conforme comptabilité</p></div>
-      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Édité le ${new Date().toLocaleDateString("fr-FR")}</div></div>
+      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Page 1 / 3 · Édité le ${new Date().toLocaleDateString("fr-FR")}</div></div>
     </div>
     <table class="pt-grid">
       <thead>
@@ -2104,12 +2111,23 @@ function reportHTML(o) {
   </div>
 </div>
 
-<!-- PAGE 2 : DÉTAIL DÉPLACEMENTS, CHANTIERS & RÉCAPITULATIF SUR UNE SEULE PAGE -->
+<!-- FEUILLE 2 : 1. TOUS LES DÉPLACEMENTS SUR UNE SEULE PAGE EN 3 COLONNES COMPACTES -->
 <div class="rp-page2">
+  <div class="rp-banner">
+    <div class="rp-banner-left"><h1>A2CIM — 1. Détail des Déplacements par Technicien (Paniers Repas)</h1><p>Relevé exhaustif des jours avec panier repas · Règle : plus de 4 h chez un client ou 2 clients dans la journée</p></div>
+    <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Page 2 / 3 · Total : ${T.deplacements} déplacement(s)</div></div>
+  </div>
+  <div class="rp-depl-grid">
+    ${deplacementBlocks}
+  </div>
+</div>
+
+<!-- FEUILLE 3 : 2. CHANTIERS / N° FI & 3. RÉCAPITULATIF PAR TECHNICIEN + VISAS -->
+<div class="rp-page3">
   <div>
     <div class="rp-banner">
-      <div class="rp-banner-left"><h1>A2CIM — Relevé des Déplacements &amp; Chantiers</h1><p>Synthèse comptable mensuelle : paniers de déplacement, heures par client et validation</p></div>
-      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)} · Page 2</div><div>Direction Technique</div></div>
+      <div class="rp-banner-left"><h1>A2CIM — Synthèse des Chantiers &amp; Récapitulatif Mensuel</h1><p>Heures par client / chantier, N° d'affaire Sage, fiches validées et récapitulatif comptable</p></div>
+      <div class="rp-banner-right"><div class="rp-period">${esc(monthLabel)}</div><div>Page 3 / 3 · Direction Technique</div></div>
     </div>
 
     <div class="rp-kpis">
@@ -2120,38 +2138,26 @@ function reportHTML(o) {
       <div class="rp-kpi k-abs"><div class="k-lbl">Absences</div><div class="k-val">${absDays(T.abs)} j</div></div>
     </div>
 
-    <div class="rp-grid2">
-      <!-- COLONNE GAUCHE (48%) : DÉTAIL DES DÉPLACEMENTS (PANIERS REPAS) -->
-      <div class="rp-col-left">
-        <h2>1. Détail des Déplacements (Paniers repas)</h2>
-        <div style="font-size:7px;color:#64748b;margin-bottom:3px">Critère panier : plus de 4 h chez un client ou 2 clients dans la même journée.</div>
-        ${deplacementBlocks}
-      </div>
+    <h2>2. Heures par Client / Chantier, N° d'Affaire &amp; N° FI Validées</h2>
+    <table class="main-sub">
+      <thead><tr><th class="l">Client · Chantier</th><th style="width:16%">N° Affaire</th><th style="width:16%">N° FI (Validé)</th><th style="width:10%">Heures</th><th style="width:8%">Jours</th><th class="l" style="width:28%">Techniciens</th></tr></thead>
+      <tbody>${chRows || '<tr><td colspan="6" class="l" style="font-style:italic;color:#64748b">Aucun chantier externe ce mois-ci.</td></tr>'}</tbody>
+    </table>
 
-      <!-- COLONNE DROITE (52%) : CHANTIERS & FI + RÉCAPITULATIF PAR TECHNICIEN + SIGNATURES -->
-      <div class="rp-col-right">
-        <h2>2. Heures par Client / Chantier &amp; N° FI Validées</h2>
-        <table class="sub-table">
-          <thead><tr><th class="l">Client · Chantier</th><th style="width:18%">N° Affaire</th><th style="width:20%">N° FI</th><th style="width:12%">Heures</th><th style="width:10%">Jours</th></tr></thead>
-          <tbody>${chRows || '<tr><td colspan="5" class="l" style="font-style:italic;color:#64748b">Aucun chantier externe.</td></tr>'}</tbody>
-        </table>
-
-        <h2>3. Récapitulatif par Technicien</h2>
-        <table class="sub-table">
-          <thead><tr><th class="l">Technicien</th><th>Jours trav.</th><th>Normaux</th><th>Dépl.</th><th>Total h</th><th>Absences</th></tr></thead>
-          <tbody>${recapRows}</tbody>
-          <tfoot><tr><th class="l">TOTAL ÉQUIPE</th><th>${fmtH(T.joursTrav)} j</th><th>${fmtH(T.joursNormaux)} j</th><th>${T.deplacements}</th><th>${fmtH(T.worked)} h</th><th>${absDays(T.abs)} j</th></tr></tfoot>
-        </table>
-
-        <table class="sig-box">
-          <tr>
-            <td><b>Établi par : Service SAV A2CIM</b><br><span style="font-size:7px;color:#64748b">Date : ${new Date().toLocaleDateString("fr-FR")}</span></td>
-            <td><b>Visa Comptabilité / Direction</b><br><span style="font-size:7px;color:#64748b">Date :</span></td>
-          </tr>
-        </table>
-      </div>
-    </div>
+    <h2>3. Récapitulatif par Technicien</h2>
+    <table class="main-sub">
+      <thead><tr><th class="l" style="width:22%">Technicien</th><th>Jours travaillés</th><th>dont jours normaux (atelier)</th><th>Déplacements (Paniers)</th><th>Heures travaillées</th><th>Absences (jours)</th></tr></thead>
+      <tbody>${recapRows}</tbody>
+      <tfoot><tr><th class="l">TOTAL ÉQUIPE</th><th>${fmtH(T.joursTrav)} j</th><th>${fmtH(T.joursNormaux)} j</th><th>${T.deplacements}</th><th>${fmtH(T.worked)} h</th><th>${absDays(T.abs)} j</th></tr></tfoot>
+    </table>
   </div>
+
+  <table class="sig-box">
+    <tr>
+      <td><b>Établi par : Service SAV A2CIM</b><br><span style="font-size:7.5px;color:#64748b">Date : ${new Date().toLocaleDateString("fr-FR")}</span></td>
+      <td><b>Visa Comptabilité / Direction</b><br><span style="font-size:7.5px;color:#64748b">Date :</span></td>
+    </tr>
+  </table>
 </div>
 </div>`;
 }
@@ -3135,7 +3141,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v65", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v66", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
