@@ -1810,7 +1810,7 @@ const entryLabel = (e) => (e.type === "absence" ? `Absence (${e.motif || "Autre"
 function cellInfo(doc, holiday, ds, today) {
   const entrees = (doc && doc.entrees) || [];
   const t = dayTotals(entrees), di = deplacementInfo(entrees);
-  const title = entrees.map((e) => entryLabel(e) + " : " + fmtH(e.heures) + " h").join("\n") + (di.deplacement ? `\nDéplacement : ${di.reason}` : "");
+  const title = entrees.map((e) => entryLabel(e) + " : " + fmtH(e.heures) + " h").join("\n") + (di.deplacement ? `\nDéplacement : ${di.reason}` : "") + (holiday && t.worked > 0 ? `\nJour férié travaillé (${holiday.libelle || "Férié"})` : "");
   if (t.worked === 0 && t.abs === 0) {
     if (holiday) return { text: "F", cls: "holiday", title: holiday.libelle || "Jour férié", depl: false };
     if (isWeekend(ds)) return { text: "", cls: "weekend", title: "", depl: false };
@@ -2258,7 +2258,7 @@ function openDayModal(tech, ds) {
   ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : ""}</p></div>
     <div id="ptRows" class="p-4 overflow-y-auto space-y-3 flex-1"></div>
     <datalist id="ptClients">${clientsCache.map((c) => `<option value="${esc(c.nom)}"></option>`).join("")}</datalist>
-    <div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg">+ Absence</button></div>
+    <div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg">+ Absence</button>${isAdmin && !locked ? `<button data-pt="set-holiday" class="px-3 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-calendar-xmark mr-1"></i>${hol ? "Modifier / Retirer férié" : "Jour férié (toute l'équipe)"}</button>` : ""}</div>
     <p id="ptTotal" class="px-5 text-xs font-bold text-slate-600"></p><p id="ptDepl" class="px-5 pb-2 text-xs font-bold"></p>
     ${locked ? `<div class="px-4 py-2 bg-amber-50 border-t border-amber-200 text-xs font-bold text-amber-800"><i class="fa-solid fa-lock mr-1"></i>Mois clôturé et transmis à la compta (lecture seule).</div><div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-200 rounded-xl text-sm font-bold">Fermer</button></div>` : `<div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button data-pt="save" class="flex-1 py-2.5 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer & Confirmer</button></div>`}</div>`;
   document.body.appendChild(ov);
@@ -2271,7 +2271,7 @@ function openDayModal(tech, ds) {
     const ent = asEntries(), t = dayTotals(ent), tot = t.worked + t.abs, di = deplacementInfo(ent);
     const el = $("ptTotal");
     el.className = "px-5 text-xs font-bold " + (tot > 24 ? "text-red-600" : tot > 12 ? "text-amber-600" : "text-slate-600");
-    el.textContent = rows.length ? `Total : ${fmtH(t.worked)} h travaillées` + (t.abs ? ` + ${fmtH(t.abs)} h d'absence` : "") + (tot > 12 ? "  (vérifiez : journée très longue)" : "") : "Ajoutez une ligne : chez un client, atelier ou absence.";
+    el.textContent = rows.length ? `Total : ${fmtH(t.worked)} h travaillées` + (t.abs ? ` + ${fmtH(t.abs)} h d'absence` : "") + (tot > 12 ? "  (vérifiez : journée très longue)" : "") : (hol ? "Jour férié pour toute l'équipe (F). Ajoutez une ligne uniquement si ce technicien a travaillé." : "Ajoutez une ligne : chez un client, atelier ou absence.");
     const d = $("ptDepl");
     if (t.worked > 0) { d.className = "px-5 pb-2 text-xs font-bold " + (di.deplacement ? "text-violet-700" : "text-slate-500"); d.textContent = di.deplacement ? `Déplacement (panier) : OUI, ${di.reason}` : "Déplacement : non, journée normale"; }
     else { d.textContent = ""; }
@@ -2317,6 +2317,7 @@ function openDayModal(tech, ds) {
     if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", affaire: "", heures: remaining(), sourceId: "" }); return drawRows(); }
     if (act === "add-atelier") { rows.push({ type: "atelier", heures: remaining() }); return drawRows(); }
     if (act === "add-abs") { rows.push({ type: "absence", motif: "Congé payé", heures: remaining() }); return drawRows(); }
+    if (act === "set-holiday") { ov.remove(); return openHolidayModal(ds); }
     if (act === "rm") { rows.splice(Number(b.closest("[data-i]").dataset.i), 1); return drawRows(); }
     if (act === "save") {
       const cleaned = [], unknown = new Set();
@@ -2355,18 +2356,51 @@ function openDayModal(tech, ds) {
 
 function openHolidayModal(ds) {
   const old = $("ptHolidayModal"); if (old) old.remove();
-  const hol = ptFeries[ds];
+  const today = localDateStr();
+  const defaultDate = ds || (today.startsWith(ptMonth) ? today : `${ptMonth}-01`);
+  const hol = ptFeries[defaultDate];
+  const monthFeries = Object.keys(ptFeries).filter((d) => d.startsWith(ptMonth)).sort();
+  const listHTML = monthFeries.length
+    ? `<div class="border-t pt-3 space-y-1.5"><p class="text-xs font-bold text-slate-500 uppercase">Jours fériés du mois</p>${monthFeries.map((d) => `<div class="flex items-center justify-between gap-2 bg-violet-50 border border-violet-100 rounded-lg px-3 py-1.5 text-xs"><span class="font-bold text-violet-900">${esc(fmtDate(d))} · ${esc(ptFeries[d].libelle || "Férié")}</span><button type="button" data-del-hol="${esc(d)}" class="text-red-500 hover:text-red-700 font-bold px-1" title="Retirer ce jour férié"><i class="fa-solid fa-xmark"></i></button></div>`).join("")}</div>`
+    : "";
   const ov = document.createElement("div");
-  ov.id = "ptHolidayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
-  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-3"><h3 class="text-lg font-bold text-slate-800">Jour férié</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}</p><input name="libelle" required maxlength="80" value="${esc(hol ? hol.libelle || "" : "")}" placeholder="Ex : Fête du Travail" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"><div class="flex gap-2 pt-1"><button type="button" data-cancel class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button>${hol ? '<button type="button" data-remove class="flex-1 py-2.5 bg-red-50 text-red-600 rounded-xl text-sm font-bold">Retirer</button>' : ""}<button type="submit" class="flex-1 py-2.5 bg-violet-600 text-white rounded-xl text-sm font-bold">${hol ? "Modifier" : "Marquer férié"}</button></div></form>`;
+  ov.id = "ptHolidayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3 backdrop-blur-sm";
+  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-calendar-xmark text-violet-600 mr-2"></i>Jour férié</h3><button type="button" data-cancel class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button></div>
+    <p class="text-xs text-slate-500">Appliqué automatiquement à <b>toute l'équipe (F)</b>. Si un technicien a travaillé ce jour-là, cliquez simplement sur sa case pour saisir ses heures.</p>
+    <div><label class="block text-xs font-bold text-slate-600 mb-1">Date du jour férié</label><input type="date" name="date" required value="${esc(defaultDate)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"></div>
+    <div><label class="block text-xs font-bold text-slate-600 mb-1">Libellé</label><input name="libelle" required maxlength="80" value="${esc(hol ? hol.libelle || "" : "")}" placeholder="Ex : Marche Verte, Fête de l'Indépendance…" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"></div>
+    <div class="flex gap-2 pt-1"><button type="button" data-cancel class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button>${hol ? '<button type="button" data-remove class="flex-1 py-2.5 bg-red-50 text-red-600 rounded-xl text-sm font-bold">Retirer</button>' : ""}<button type="submit" class="flex-1 py-2.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-sm font-bold">${hol ? "Modifier" : "Déclarer férié"}</button></div>
+    ${listHTML}
+  </form>`;
   document.body.appendChild(ov);
-  ov.querySelector("[data-cancel]").addEventListener("click", () => ov.remove());
+  const form = ov.querySelector("form");
+  ov.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => ov.remove()));
+  form.elements.date.addEventListener("change", (e) => {
+    const picked = e.target.value;
+    if (ptFeries[picked]) form.elements.libelle.value = ptFeries[picked].libelle || "";
+  });
+  ov.querySelectorAll("[data-del-hol]").forEach((btn) => btn.addEventListener("click", async () => {
+    const d = btn.dataset.delHol;
+    if (ptClotures[d.slice(0, 7)]) return toast("Mois clôturé : déverrouillez-le d'abord.", "error");
+    await safe(() => deleteDoc(doc(db, "feries", d)), "Jour férié retiré.");
+    ov.remove();
+  }));
   const rm = ov.querySelector("[data-remove]");
-  if (rm) rm.addEventListener("click", async () => { await safe(() => deleteDoc(doc(db, "feries", ds)), "Jour férié retiré."); ov.remove(); });
-  ov.querySelector("form").addEventListener("submit", async (e) => {
+  if (rm) rm.addEventListener("click", async () => {
+    const d = form.elements.date.value || defaultDate;
+    if (ptClotures[d.slice(0, 7)]) return toast("Mois clôturé : déverrouillez-le d'abord.", "error");
+    await safe(() => deleteDoc(doc(db, "feries", d)), "Jour férié retiré.");
+    ov.remove();
+  });
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const libelle = String(new FormData(e.target).get("libelle")).trim(); if (!libelle) return;
-    await safe(() => setDoc(doc(db, "feries", ds), { date: ds, libelle }), "Jour férié enregistré.");
+    const fd = new FormData(form);
+    const pickedDate = String(fd.get("date") || "").trim();
+    const libelle = String(fd.get("libelle") || "").trim();
+    if (!pickedDate || !libelle) return;
+    if (ptClotures[pickedDate.slice(0, 7)]) return toast("Mois clôturé : déverrouillez-le d'abord.", "error");
+    await safe(() => setDoc(doc(db, "feries", pickedDate), { date: pickedDate, libelle }), `Jour férié enregistré (${fmtDate(pickedDate)}) pour toute l'équipe.`);
     ov.remove();
   });
 }
@@ -2871,7 +2905,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v57", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v59", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
@@ -2976,6 +3010,7 @@ document.addEventListener("click", (e) => {
     case "pt-tab": ptTab = el.dataset.tab; return renderPointage();
     case "pt-cell": return openDayModal(el.dataset.tech, el.dataset.date);
     case "pt-holiday": return isAdmin ? openHolidayModal(el.dataset.date) : toast("Seul l'administrateur marque les jours fériés.");
+    case "pt-holiday-btn": return isAdmin ? openHolidayModal("") : toast("Seul l'administrateur déclare les jours fériés.");
     case "pt-export": return exportPointage();
     case "pt-pdf": return exportPointagePdf();
     case "pt-sync": return syncMonthPointage();

@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#1e3a8a">
     <title>GMAO pro A2CIM - Tableau de bord</title>
 
-    <link rel="stylesheet" href="style.css?v=58">
+    <link rel="stylesheet" href="style.css?v=59">
     <link rel="manifest" href="manifest.json">
 
-    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=peq-d15zepaer_7pJPiw1TzFXvrFDJkFkfz9calOXMlEK1oI0TfupHNCwMPHoKmc8VXk_HMMItjq9y-Ii3kb2tMs0Pe8DYbP-Bcy0Qs-95cCWbFzIQaNvk3T4XBthfqsm9FrYtSeAiEIXrcC6-bNkS4uqICBR1e-hD7jr6B_zX9FIZPHsRp0sxCqCN165XB-506MnBr6OV6Jc2oB1vM3my9ukp27F6QhEumAss0_WTdD4C2OO8B9_z0gQK8-TVqeFqMFRfXt9RlgmxcuqU4NrLiCbhVc9eaToALhDAo_7SC_f5_YQcxDi05rYqF9R_BU" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pCaU5UWXpZVGxsTkRFNU5tTTJOelF3TURBd05qWXhObVExTUdabFltWm1OVEEwWVRRME1EZzBOalF3Tm1Zd05XTVNDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1OC5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
+    <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=XWl8CRqNBW0FpDoezyn3ISEU4ERgmq4LsL_9EoWgLR1JQxQBiyqP5dm7RdAdtZ0ffpyqo0nvzXTeVS_kLtr3eFwpouQRttIQGUrMayardg0qweQ-_SOhgLqG0a7aITECdnnK3HgbfbK6ZWlMLQVF2hoNe2mKwLO6IdB0Bvxg0M2dmiKkdfZJha5FZlY9r4X2r7BAAxtFKxGl2OoGMt6V6eEua1HlqWcsoS8PGe14kmWAYQY6Evbs6i5eWeA5okTMZfBDwsmiMLomh_5xmN5W7Kd0sjQDrs5CMVJz5J_ClKRp_2-z5JC1BDEBIKm4XMKc" charset="UTF-8"></script><link rel="stylesheet" crossorigin="anonymous" href="https://gc.kis.v2.scr.kaspersky-labs.com/E3E8934C-235A-4B0E-825A-35A08381A191/abn/main.css?attr=aHR0cHM6Ly9jb250cmlidXRpb24udXNlcmNvbnRlbnQuZ29vZ2xlLmNvbS9kb3dubG9hZD9jPUNneGlZWEprWDNOMGIzSmhaMlVTVUJJTmNtVnpjRzl1YzJWZlpHRjBZUm9fQ2pCak1qa3haalUzWmpoa016STBZV0l5TURBd05qWXhOMkU1TURWbVlqUTNZakEwWVRRM1pqYzJPREV3TldKak5Ea1NDeElIRUt5ZXc2SERHUmdCJmZpbGVuYW1lPWluZGV4X3Y1OS5odG1sJm9waT0xMDMxMzUwNTA"/><script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Allura&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'></script>
@@ -343,6 +343,7 @@
                             <span id="pt-month" class="font-bold text-slate-800 capitalize min-w-[8rem] text-center"></span>
                             <button type="button" data-act="pt-next" class="w-9 h-9 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold" aria-label="Mois suivant"><i class="fa-solid fa-chevron-right"></i></button>
                             <button type="button" data-act="pt-today" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">Aujourd'hui</button>
+                            <button type="button" data-act="pt-holiday-btn" class="px-3 py-2 bg-violet-100 hover:bg-violet-200 text-violet-800 text-xs font-bold rounded-xl" title="Déclarer ou gérer un jour férié pour toute l'équipe"><i class="fa-solid fa-calendar-xmark mr-1"></i> Jour férié</button>
                             <button type="button" data-act="pt-sync" class="px-3 py-2 bg-indigo-100 hover:bg-indigo-200 text-indigo-800 text-xs font-bold rounded-xl" title="Synchroniser les curatifs, installations multi-jours et préventifs clôturés du mois"><i class="fa-solid fa-arrows-rotate mr-1"></i> Synchro interv.</button>
                             <button type="button" data-act="pt-export" class="px-3 py-2 bg-green-100 hover:bg-green-200 text-green-800 text-xs font-bold rounded-xl"><i class="fa-solid fa-file-csv mr-1"></i> CSV</button>
                             <button type="button" data-act="pt-pdf" class="px-3 py-2 bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold rounded-xl"><i class="fa-solid fa-file-pdf mr-1"></i> PDF du mois</button>
@@ -452,6 +453,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <script type="module" src="app.js?v=58"></script>
+    <script type="module" src="app.js?v=59"></script>
 </body>
 </html>
