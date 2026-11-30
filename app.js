@@ -158,6 +158,10 @@ const CLIENT_VIEWS = ["dashboard", "planning", "parc", "historique"];
 function applyRoleUI() {
   if (!isAdmin) {
     ["formAddClient", "formAddHypertherm"].forEach((id) => { const f = $(id); if (f && f.parentElement) f.parentElement.classList.add("hidden"); });
+    const btnNewTodo = document.querySelector('[data-act="todo-new"]');
+    if (btnNewTodo) btnNewTodo.classList.add("hidden");
+    const ptAdminActions = document.querySelectorAll('[data-act="pt-holiday-btn"], [data-act="pt-sync"], [data-act="pt-compta"], [data-act="pt-unlock"], [data-act="pt-fill-atelier"]');
+    ptAdminActions.forEach((el) => el.classList.add("hidden"));
   }
   if (isClient) {
     document.querySelectorAll(".nav-link").forEach((l) => {
@@ -2105,18 +2109,24 @@ function todoOpenCount() {
 function todoCardHTML(t) {
   const done = t.statut === "Terminé", today = localDateStr();
   const late = !done && t.echeance && t.echeance < today;
-  const canDel = isAdmin || t.cree_uid === currentUser.uid;
   const chips = (t.techs || []).map((n) => `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 uppercase">${esc(n)}</span>`).join(" ");
   const urgent = !done && t.priorite === "Urgente" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 uppercase">Urgente</span>' : "";
   const due = t.echeance ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded ${late ? "bg-red-100 text-red-700" : "bg-blue-50 text-blue-700"}"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(fmtDate(t.echeance))}${late ? " · en retard" : ""}</span>` : "";
   const where = t.client ? `<p class="text-xs text-slate-500 mt-1 truncate"><i class="fa-solid fa-building mr-1"></i>${esc(t.client)}${t.machine ? " · " + esc(t.machine) : ""}</p>` : "";
   const when = tsMs(t.termine_le) ? new Date(tsMs(t.termine_le)).toLocaleDateString("fr-FR") : "";
   const doneInfo = done ? `<p class="text-[11px] text-green-700 mt-1"><i class="fa-solid fa-check mr-1"></i>Terminée${when ? " le " + esc(when) : ""}${t.termine_par ? " par " + esc(t.termine_par) : ""}</p>` : "";
-  return `<div class="bg-white rounded-xl shadow-sm border ${late ? "border-red-200" : "border-slate-100"} p-4 flex gap-3 ${done ? "opacity-70" : ""}"><button data-act="todo-toggle" data-id="${esc(t.id)}" title="${done ? "Rouvrir" : "Marquer comme terminée"}" class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-300 text-transparent hover:border-green-500 hover:text-green-500"}"><i class="fa-solid fa-check"></i></button><div class="flex-1 min-w-0"><div class="flex items-center gap-2 flex-wrap"><p class="font-bold ${done ? "line-through text-slate-400" : "text-slate-800"} break-words">${esc(t.titre)}</p>${urgent}${due}</div>${t.detail ? `<p class="text-sm text-slate-600 whitespace-pre-line break-words mt-1">${esc(t.detail)}</p>` : ""}${where}<div class="flex flex-wrap gap-1 mt-2">${chips}</div>${doneInfo}</div><div class="shrink-0 flex flex-col gap-1.5"><button data-act="todo-notify" data-id="${esc(t.id)}" title="Prévenir le technicien (WhatsApp / Email)" class="text-brand-500 hover:text-green-600 px-1"><i class="fa-solid fa-paper-plane"></i></button><button data-act="todo-edit" data-id="${esc(t.id)}" title="Modifier" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>${canDel ? `<button data-act="todo-del" data-id="${esc(t.id)}" title="Supprimer" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : ""}</div></div>`;
+  const toggleBtn = isAdmin
+    ? `<button data-act="todo-toggle" data-id="${esc(t.id)}" title="${done ? "Rouvrir" : "Marquer comme terminée"}" class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-300 text-transparent hover:border-green-500 hover:text-green-500"}"><i class="fa-solid fa-check"></i></button>`
+    : `<div class="shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center ${done ? "bg-green-500 border-green-500 text-white" : "border-slate-200 text-transparent"}"><i class="fa-solid fa-check"></i></div>`;
+  const editBtn = isAdmin ? `<button data-act="todo-edit" data-id="${esc(t.id)}" title="Modifier" class="text-slate-400 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button>` : "";
+  const delBtn = isAdmin ? `<button data-act="todo-del" data-id="${esc(t.id)}" title="Supprimer" class="text-slate-400 hover:text-red-500 px-1"><i class="fa-solid fa-trash-can"></i></button>` : "";
+  return `<div class="bg-white rounded-xl shadow-sm border ${late ? "border-red-200" : "border-slate-100"} p-4 flex gap-3 ${done ? "opacity-70" : ""}">${toggleBtn}<div class="flex-1 min-w-0"><div class="flex items-center gap-2 flex-wrap"><p class="font-bold ${done ? "line-through text-slate-400" : "text-slate-800"} break-words">${esc(t.titre)}</p>${urgent}${due}</div>${t.detail ? `<p class="text-sm text-slate-600 whitespace-pre-line break-words mt-1">${esc(t.detail)}</p>` : ""}${where}<div class="flex flex-wrap gap-1 mt-2">${chips}</div>${doneInfo}</div><div class="shrink-0 flex flex-col gap-1.5"><button data-act="todo-notify" data-id="${esc(t.id)}" title="Prévenir le technicien (WhatsApp / Email)" class="text-brand-500 hover:text-green-600 px-1"><i class="fa-solid fa-paper-plane"></i></button>${editBtn}${delBtn}</div></div>`;
 }
 
 function renderTodo() {
   const box = $("todo-container"); if (!box) return;
+  const btnNewTodo = document.querySelector('[data-act="todo-new"]');
+  if (btnNewTodo) btnNewTodo.classList.toggle("hidden", !isAdmin);
   const pill = (on, attrs, label, n) => `<button ${attrs} class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${on ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${esc(label)} <span class="${on ? "text-blue-100" : "text-slate-400"}">${n}</span></button>`;
   const openFor = (tech) => todoFilter(todoList, { tech, status: "Ouvert", q: todoSearch }).length;
   $("todo-techs").innerHTML = pill(todoTech === "ALL", 'data-act="todo-tech" data-tech="ALL"', "Tous", openFor("ALL")) +
@@ -2137,6 +2147,7 @@ function renderTodo() {
 }
 
 async function toggleTodo(id) {
+  if (!isAdmin) return toast("Seul l'administrateur peut modifier le statut d'une tâche.", "error");
   const t = todoList.find((x) => x.id === id); if (!t) return;
   const done = t.statut === "Terminé";
   await safe(() => updateDoc(doc(db, "taches", id), done
@@ -2149,6 +2160,7 @@ function deleteTodo(id) {
 }
 
 function openTodoModal(id) {
+  if (!isAdmin) return toast("Seul l'administrateur peut créer ou modifier une tâche.", "error");
   const t = id ? todoList.find((x) => x.id === id) : null;
   const old = $("todoModal"); if (old) old.remove();
   const preTechs = t ? t.techs || [] : todoTech !== "ALL" ? [todoTech] : myTech ? [myTech] : [];
@@ -2246,7 +2258,7 @@ function presenceHTML(techs, days, docs, feries, today) {
       return `<td class="p-0"><button data-act="pt-cell" data-tech="${esc(tech)}" data-date="${ds}" class="w-9 h-9 text-[11px] font-bold ${PT_CLS[c.cls]}" title="${esc(c.title)}">${esc(c.text)}${c.depl ? '<sup class="text-[8px] text-violet-700">D</sup>' : ""}</button></td>`;
     }).join("");
     const absTitle = Object.entries(s.motifs).map(([m, h]) => `${m} : ${fmtH(h)} h`).join("\n");
-    const fillBtn = !ptClotures[ptMonth] ? `<button type="button" data-act="pt-fill-atelier" data-tech="${esc(tech)}" title="Remplir tous les jours ouvrés vides (lun–ven) en 8 h Atelier" class="ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 hover:bg-brand-100 text-slate-500 hover:text-brand-700 transition-colors"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : "";
+    const fillBtn = (isAdmin && !ptClotures[ptMonth]) ? `<button type="button" data-act="pt-fill-atelier" data-tech="${esc(tech)}" title="Remplir tous les jours ouvrés vides (lun–ven) en 8 h Atelier" class="ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 hover:bg-brand-100 text-slate-500 hover:text-brand-700 transition-colors"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : "";
     return `<tr class="border-t border-slate-100"><th class="sticky left-0 z-10 bg-white text-left px-3 py-2 font-bold text-slate-700 whitespace-nowrap"><span class="inline-flex items-center">${esc(tech)}${fillBtn}</span></th>${cells}<td class="px-3 text-center font-bold text-slate-800 whitespace-nowrap">${fmtH(s.worked)} h</td><td class="px-3 text-center whitespace-nowrap ${s.deplacements ? "text-violet-700 font-bold" : "text-slate-300"}" title="Jours avec déplacement (panier)">${s.deplacements || "·"}</td><td class="px-3 text-center text-red-700 whitespace-nowrap" title="${esc(absTitle)}">${s.abs ? fmtH(q4(s.abs / HEURES_JOUR)) + " j" : "·"}</td><td class="px-3 text-center whitespace-nowrap ${s.missing ? "text-amber-600 font-bold" : "text-slate-300"}">${s.missing || "·"}</td></tr>`;
   }).join("");
   const foot = days.map((ds) => {
@@ -2272,6 +2284,8 @@ function renderPointage() {
   if ($("pt-month")) $("pt-month").textContent = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   if ($("pt-tabs")) $("pt-tabs").innerHTML = [["presence", "Présence"], ["chantiers", "Chantiers"]].map(([k, l]) =>
     `<button data-act="pt-tab" data-tab="${k}" class="px-4 py-1.5 rounded-full text-xs font-bold border ${ptTab === k ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${l}</button>`).join("");
+  const ptAdminActions = document.querySelectorAll('[data-act="pt-holiday-btn"], [data-act="pt-sync"], [data-act="pt-compta"]');
+  ptAdminActions.forEach((el) => el.classList.toggle("hidden", !isAdmin));
   const lockEl = $("pt-lock-badge");
   const cl = ptClotures[ptMonth];
   if (lockEl) {
@@ -2290,6 +2304,7 @@ function openDayModal(tech, ds) {
   const old = $("ptDayModal"); if (old) old.remove();
   const ym = String(ds || "").slice(0, 7);
   const locked = !!ptClotures[ym];
+  const canEdit = isAdmin && !locked;
   const ex = ptDocs[`${ds}__${tech}`], hol = ptFeries[ds];
   const toRow = (e) => e.type === "absence" ? { type: "absence", motif: e.motif || "Congé payé", heures: e.heures }
     : isAtelierEntry(e) ? { type: "atelier", heures: e.heures }
@@ -2300,12 +2315,23 @@ function openDayModal(tech, ds) {
   const machinesOf = (nom) => ((clientsCache.find((c) => c.nom.toLowerCase() === String(nom || "").trim().toLowerCase()) || { machines: [] }).machines || []).map((mm) => `<option value="${esc(mm)}"></option>`).join("");
   const ov = document.createElement("div");
   ov.id = "ptDayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
-  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : studySat ? ' · <span class="text-teal-700 font-bold">Samedi — Études / Formation (E)</span>' : sat ? ' · <span class="text-blue-700 font-bold">Samedi (9h–12h : 3 h par défaut)</span>' : ""}</p></div>
+
+  const addButtonsHTML = canEdit
+    ? `<div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold rounded-lg">+ Absence</button><button data-pt="set-holiday" class="px-3 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-calendar-xmark mr-1"></i>${hol ? "Modifier / Retirer férié" : "Jour férié (toute l'équipe)"}</button></div>`
+    : "";
+
+  const footerHTML = !isAdmin
+    ? `<div class="p-3 bg-slate-50 border-t text-center text-xs text-slate-500 font-medium"><i class="fa-solid fa-lock mr-1"></i> Mode consultation — Seul l'administrateur peut modifier la présence.</div><div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-200 hover:bg-slate-300 rounded-xl text-sm font-bold">Fermer</button></div>`
+    : locked
+    ? `<div class="px-4 py-2 bg-amber-50 border-t border-amber-200 text-xs font-bold text-amber-800"><i class="fa-solid fa-lock mr-1"></i>Mois clôturé et transmis à la compta (lecture seule).</div><div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-200 rounded-xl text-sm font-bold">Fermer</button></div>`
+    : `<div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-sm font-bold">Fermer</button><button data-pt="save" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-bold shadow-sm"><i class="fa-solid fa-check mr-1"></i> Enregistrer &amp; Jour suivant</button></div>`;
+
+  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl flex justify-between items-start"><div class="min-w-0"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : studySat ? ' · <span class="text-teal-700 font-bold">Samedi — Études / Formation (E)</span>' : sat ? ' · <span class="text-blue-700 font-bold">Samedi (9h–12h : 3 h par défaut)</span>' : ""}</p></div><button type="button" data-pt="cancel" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full flex items-center justify-center shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
     <div id="ptRows" class="p-4 overflow-y-auto space-y-3 flex-1"></div>
     <datalist id="ptClients">${clientsCache.map((c) => `<option value="${esc(c.nom)}"></option>`).join("")}</datalist>
-    <div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg">+ Absence</button>${isAdmin && !locked ? `<button data-pt="set-holiday" class="px-3 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-calendar-xmark mr-1"></i>${hol ? "Modifier / Retirer férié" : "Jour férié (toute l'équipe)"}</button>` : ""}</div>
+    ${addButtonsHTML}
     <p id="ptTotal" class="px-5 text-xs font-bold text-slate-600"></p><p id="ptDepl" class="px-5 pb-2 text-xs font-bold"></p>
-    ${locked ? `<div class="px-4 py-2 bg-amber-50 border-t border-amber-200 text-xs font-bold text-amber-800"><i class="fa-solid fa-lock mr-1"></i>Mois clôturé et transmis à la compta (lecture seule).</div><div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-200 rounded-xl text-sm font-bold">Fermer</button></div>` : `<div class="p-4 border-t flex gap-2 bg-slate-50 rounded-b-2xl"><button data-pt="cancel" class="flex-1 py-2.5 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button data-pt="save" class="flex-1 py-2.5 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer & Confirmer</button></div>`}</div>`;
+    ${footerHTML}</div>`;
   document.body.appendChild(ov);
 
   const asEntries = () => rows.filter((r) => Number(r.heures) > 0).map((r) =>
@@ -2323,6 +2349,25 @@ function openDayModal(tech, ds) {
   };
   const remaining = () => { const t = dayTotals(asEntries()); return Math.max(0.5, refH - t.worked - t.abs); };
   const drawRows = () => {
+    if (!canEdit) {
+      if (rows.length === 0) {
+        $("ptRows").innerHTML = `<p class="text-slate-400 text-sm italic text-center py-6">${hol ? "Jour férié (F) : aucun travail." : studySat ? "Samedi en Études / Formation (E)." : isSunday(ds) ? "Dimanche : repos." : "Aucune entrée saisie pour ce jour."}</p>`;
+      } else {
+        $("ptRows").innerHTML = rows.map((r) => {
+          let middle = "";
+          if (r.type === "absence") middle = `<span class="flex-1 text-sm font-bold text-red-700">Absence (${esc(r.motif || "Congé payé")})</span>`;
+          else if (r.type === "atelier") middle = `<span class="flex-1 text-sm font-bold text-slate-700">Atelier (journée normale)</span>`;
+          else {
+            middle = `<div class="flex-1 min-w-0"><span class="block text-sm font-bold text-brand-900">${esc(r.client || "")}</span>${r.detail ? `<span class="block text-xs text-slate-500">${esc(r.detail)}</span>` : ""}${r.affaire ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(r.affaire)}</span>` : ""}</div>`;
+          }
+          const syncTag = r.sourceId ? (r.statut === "estime" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">Estimé</span>' : '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-green-100 text-green-800">Confirmé</span>') : "";
+          return `<div class="border border-slate-200 rounded-xl p-3 bg-slate-50 flex items-center justify-between gap-3"><div class="flex-1 min-w-0">${middle}</div><div class="flex items-center gap-2 shrink-0"><span class="text-sm font-bold text-slate-800">${esc(r.heures)} h</span>${syncTag}</div></div>`;
+        }).join("");
+      }
+      updateTotal();
+      return;
+    }
+
     $("ptRows").innerHTML = rows.map((r, i) => {
       const sel = `<select data-f="type" class="${fld} w-1/3"><option value="chantier"${r.type === "chantier" ? " selected" : ""}>Client</option><option value="atelier"${r.type === "atelier" ? " selected" : ""}>Atelier</option><option value="absence"${r.type === "absence" ? " selected" : ""}>Absence</option></select>`;
       let middle = "", extra = "";
@@ -2340,6 +2385,7 @@ function openDayModal(tech, ds) {
   drawRows();
 
   ov.addEventListener("input", (e) => {
+    if (!canEdit) return;
     const row = e.target.closest("[data-i]"), f = e.target.dataset && e.target.dataset.f;
     if (!row || !f) return;
     const i = Number(row.dataset.i);
@@ -2359,12 +2405,14 @@ function openDayModal(tech, ds) {
     const b = e.target.closest("[data-pt]"); if (!b) return;
     const act = b.dataset.pt;
     if (act === "cancel") return ov.remove();
+    if (!canEdit) return;
     if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", affaire: "", heures: remaining(), sourceId: "" }); return drawRows(); }
     if (act === "add-atelier") { rows.push({ type: "atelier", heures: remaining() }); return drawRows(); }
     if (act === "add-abs") { rows.push({ type: "absence", motif: "Congé payé", heures: remaining() }); return drawRows(); }
     if (act === "set-holiday") { ov.remove(); return openHolidayModal(ds); }
     if (act === "rm") { rows.splice(Number(b.closest("[data-i]").dataset.i), 1); return drawRows(); }
     if (act === "save") {
+      if (!isAdmin) return toast("Action réservée à l'administrateur.", "error");
       const cleaned = [], unknown = new Set();
       for (const r of rows) {
         const h = Number(r.heures);
@@ -2393,8 +2441,26 @@ function openDayModal(tech, ds) {
       b.disabled = true;
       try {
         await withTimeout(setDoc(doc(db, "pointage", recurrenceId(ds, tech)), { date: ds, tech, entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email }));
-        ov.remove(); toast("Journée enregistrée.", "success");
-      } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); b.disabled = false; }
+        toast(`Journée du ${fmtDate(ds)} enregistrée.`, "success");
+        ov.remove();
+
+        // Calcul du jour ouvré suivant (saute automatiquement le dimanche vers le lundi)
+        const nextD = parseLocal(ds);
+        nextD.setDate(nextD.getDate() + 1);
+        if (nextD.getDay() === 0) {
+          nextD.setDate(nextD.getDate() + 1);
+        }
+        const nextDs = localDateStr(nextD);
+        if (nextDs.slice(0, 7) !== ptMonth) {
+          ptMonth = nextDs.slice(0, 7);
+          subscribePointage();
+        }
+        setTimeout(() => openDayModal(tech, nextDs), 80);
+      } catch (err) {
+        console.error(err);
+        toast("Enregistrement refusé : " + (err.code || err.message), "error");
+        b.disabled = false;
+      }
     }
   });
 }
@@ -2979,7 +3045,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v62", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v63", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
