@@ -1784,16 +1784,18 @@ const isSunday = (ds) => parseLocal(ds).getDay() === 0;
 const isSaturday = (ds) => parseLocal(ds).getDay() === 6;
 const isWeekend = (ds) => isSunday(ds);   // seul le dimanche est jour de repos complet
 const dayRefHours = (ds) => (isSaturday(ds) ? HEURES_SAMEDI : HEURES_JOUR);
-function effectiveEntries(doc, holiday, ds) {
+const isStudyTech = (tech) => Array.isArray(appSettings.etudes_samedi) && appSettings.etudes_samedi.includes(tech);
+const isStudySaturday = (ds, holiday, tech) => isSaturday(ds) && !holiday && isStudyTech(tech);
+function effectiveEntries(doc, holiday, ds, tech = "") {
   if (doc && Array.isArray(doc.entrees)) return doc.entrees;
-  if (isSaturday(ds) && !holiday) return [{ type: "atelier", heures: HEURES_SAMEDI, autoSamedi: true }];
+  if (isSaturday(ds) && !holiday && !isStudyTech(tech)) return [{ type: "atelier", heures: HEURES_SAMEDI, autoSamedi: true }];
   return [];
 }
 function effectiveMonthList(techs, days, docs, feries) {
   const out = [];
   days.forEach((ds) => {
     techs.forEach((tech) => {
-      const ent = effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds);
+      const ent = effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds, tech);
       if (ent.length > 0) out.push({ date: ds, tech, entrees: ent });
     });
   });
@@ -1826,8 +1828,8 @@ function deplacementInfo(entrees) {
 }
 const entryLabel = (e) => (e.type === "absence" ? `Absence (${e.motif || "Autre"})` : isAtelierEntry(e) ? "Atelier" : e.chantier || clientOf(e));
 
-function cellInfo(doc, holiday, ds, today) {
-  const entrees = effectiveEntries(doc, holiday, ds);
+function cellInfo(doc, holiday, ds, today, tech = "") {
+  const entrees = effectiveEntries(doc, holiday, ds, tech);
   const refH = dayRefHours(ds);
   const t = dayTotals(entrees), di = deplacementInfo(entrees);
   const isAutoSat = entrees.some((e) => e.autoSamedi);
@@ -1838,6 +1840,7 @@ function cellInfo(doc, holiday, ds, today) {
   if (t.worked === 0 && t.abs === 0) {
     if (holiday) return { text: "F", cls: "holiday", title: holiday.libelle || "Jour férié", depl: false };
     if (isSunday(ds)) return { text: "", cls: "weekend", title: "", depl: false };
+    if (isStudySaturday(ds, holiday, tech)) return { text: "E", cls: "etudes", title: "Études / Formation (samedi)", depl: false };
     if (isSaturday(ds)) return { text: "0", cls: "empty", title: "Samedi non travaillé (0 h)", depl: false };
     if (ds < today) return { text: "·", cls: "missing", title: "À compléter", depl: false };
     return { text: "", cls: "empty", title: "", depl: false };
@@ -1849,7 +1852,7 @@ function cellInfo(doc, holiday, ds, today) {
 function techSummary(tech, days, docs, feries, today) {
   let worked = 0, abs = 0, joursTrav = 0, joursDepl = 0, deplacements = 0, missing = 0; const motifs = {};
   days.forEach((ds) => {
-    const d = docs[`${ds}__${tech}`], ent = effectiveEntries(d, feries[ds], ds), t = dayTotals(ent);
+    const d = docs[`${ds}__${tech}`], ent = effectiveEntries(d, feries[ds], ds, tech), t = dayTotals(ent);
     worked += t.worked; abs += t.abs;
     if (t.worked > 0) {
       const frac = Math.min(1, q4(t.worked / HEURES_JOUR));
@@ -1885,6 +1888,14 @@ function pointageCsv(list, feries, ym) {
     (d.entrees || []).forEach((e) => {
       const abs = e.type === "absence", at = isAtelierEntry(e);
       rows.push([fmtDate(d.date), d.tech, abs ? "Absence" : at ? "Atelier" : "Client", abs ? e.motif || "" : at ? "Atelier" : e.chantier || clientOf(e), abs || at ? "" : (e.affaire || ""), fmtH(e.heures), abs ? "" : dep]);
+    });
+  });
+  monthDays(ym).forEach((ds) => {
+    if (!isSaturday(ds) || feries[ds]) return;
+    TECHS.filter(isStudyTech).forEach((tech) => {
+      if (!list.some((d) => d.date === ds && d.tech === tech)) {
+        rows.push([fmtDate(ds), tech, "Études / Formation", "Cours du samedi", "", "0", ""]);
+      }
     });
   });
   Object.keys(feries).filter((ds) => ds.startsWith(ym)).sort().forEach((ds) => rows.push([fmtDate(ds), "Tous", "Jour férié", feries[ds].libelle || "", "", "0", ""]));
@@ -1929,7 +1940,8 @@ const RP_CSS = `<style>
 .rp .dep{background:#dbeafe !important;color:#1e40af;font-weight:700}
 .rp .abs{background:#fee2e2 !important;color:#b91c1c;font-weight:700}
 .rp .full{background:#dcfce7 !important;color:#166534;font-weight:700}
-.rp .we,.rp .hol,.rp .dep,.rp .abs,.rp .full{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rp .etu{background:#ccfbf1 !important;color:#115e59;font-weight:700}
+.rp .we,.rp .hol,.rp .dep,.rp .abs,.rp .full,.rp .etu{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .rp small{font-size:7.5px;color:#475569}
 .rp .rp-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:8px;color:#334155;margin-top:6px;padding:4px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .rp .rp-swatch{display:inline-block;width:10px;height:10px;border:1px solid #94a3b8;vertical-align:middle;margin-right:3px;border-radius:2px}
@@ -1955,23 +1967,24 @@ function reportHTML(o) {
   const head = days.map((ds) => { const d = parseLocal(ds); return `<th class="${feries[ds] ? "hol" : isWeekend(ds) ? "we" : ""}">${d.getDate()}<br>${WD_LETTER[d.getDay()]}</th>`; }).join("");
   const gridRows = sums.map((s) => {
     const cells = days.map((ds) => {
-      const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds), t = dayTotals(ent), di = deplacementInfo(ent), refH = dayRefHours(ds);
+      const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds, s.tech), t = dayTotals(ent), di = deplacementInfo(ent), refH = dayRefHours(ds);
       let text = "", cls = feries[ds] ? "hol" : isSunday(ds) ? "we" : "";
       if (t.worked > 0) { text = fmtH(t.worked) + (di.deplacement ? "D" : "") + (t.abs ? "+A" : ""); cls = di.deplacement ? "dep" : "full"; }
       else if (t.abs > 0) { text = t.abs >= refH ? "A" : "A" + fmtH(t.abs); cls = "abs"; }
       else if (feries[ds]) text = "F";
+      else if (isStudySaturday(ds, feries[ds], s.tech)) { text = "E"; cls = "etu"; }
       return `<td class="${cls}">${text}</td>`;
     }).join("");
     return `<tr><td class="l"><b>${esc(s.tech)}</b></td>${cells}<td><b>${fmtH(s.worked)}</b></td><td><b>${s.deplacements}</b></td></tr>`;
   }).join("");
   const dayFoot = days.map((ds) => {
-    const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds)).worked, 0);
+    const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds, tech)).worked, 0);
     return `<th>${tot ? fmtH(tot) : ""}</th>`;
   }).join("");
 
   const detail = sums.map((s) => {
     const lines = days.map((ds) => {
-      const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds), di = deplacementInfo(ent);
+      const ent = effectiveEntries(docs[`${ds}__${s.tech}`], feries[ds], ds, s.tech), di = deplacementInfo(ent);
       if (!di.deplacement) return "";
       const what = di.clients.map((c) => `${esc(c.nom)} ${fmtH(c.heures)} h`).join(" + ") + (di.atelier ? ` + atelier ${fmtH(di.atelier)} h` : "");
       return `<tr><td class="l">${WD_FULL[parseLocal(ds).getDay()]} ${fmtDate(ds)}</td><td class="l">${what}</td><td class="l">${esc(di.reason)}</td></tr>`;
@@ -2027,6 +2040,7 @@ function reportHTML(o) {
       <span><span class="rp-swatch dep"></span><b>D</b> = Déplacement (panier)</span>
       <span><span class="rp-swatch abs"></span><b>A</b> = Absence (A4 = ½ j)</span>
       <span><span class="rp-swatch hol"></span><b>F</b> = Jour férié</span>
+      <span><span class="rp-swatch etu"></span><b>E</b> = Études / Formation</span>
       <span><span class="rp-swatch we"></span>Week-end</span>
       ${feriesList ? `<span><b>Fériés :</b> ${feriesList}</span>` : ""}
     </div>
@@ -2181,15 +2195,18 @@ if ($("todo-me")) $("todo-me").addEventListener("change", (e) => {
 
 // ---------- Présence & chantiers ----------
 let ptMonth = localDateStr().slice(0, 7), ptTab = "presence";
-let ptDocs = {}, ptDocList = [], ptFeries = {}, ptClotures = {}, appSettings = { compta_email: "compta@a2cim.net" };
+let ptDocs = {}, ptDocList = [], ptFeries = {}, ptClotures = {}, appSettings = { compta_email: "compta@a2cim.net", etudes_samedi: [] };
 let ptUnsub = null, ptFeriesUnsub = null, ptCloturesUnsub = null;
 if (isStaff) {
   onSnapshot(doc(db, "settings", "general"), (snap) => {
-    if (snap.exists()) appSettings = { compta_email: "compta@a2cim.net", ...snap.data() };
+    if (snap.exists()) {
+      appSettings = { compta_email: "compta@a2cim.net", etudes_samedi: [], ...snap.data() };
+      renderPointage();
+    }
   }, () => {});
 }
 
-const PT_CLS = { holiday: "bg-violet-100 text-violet-700", missing: "bg-amber-50 text-amber-500", weekend: "bg-slate-100 text-slate-300", empty: "text-slate-300", absent: "bg-red-100 text-red-700", mixed: "bg-orange-100 text-orange-800", full: "bg-green-100 text-green-800", part: "bg-yellow-100 text-yellow-800", over: "bg-blue-100 text-blue-800" };
+const PT_CLS = { holiday: "bg-violet-100 text-violet-700", etudes: "bg-teal-100 text-teal-800", missing: "bg-amber-50 text-amber-500", weekend: "bg-slate-100 text-slate-300", empty: "text-slate-300", absent: "bg-red-100 text-red-700", mixed: "bg-orange-100 text-orange-800", full: "bg-green-100 text-green-800", part: "bg-yellow-100 text-yellow-800", over: "bg-blue-100 text-blue-800" };
 const WD = ["D", "L", "M", "M", "J", "V", "S"];
 
 function subscribePointage() {
@@ -2225,17 +2242,17 @@ function presenceHTML(techs, days, docs, feries, today) {
   const body = techs.map((tech) => {
     const s = techSummary(tech, days, docs, feries, today);
     const cells = days.map((ds) => {
-      const c = cellInfo(docs[`${ds}__${tech}`], feries[ds], ds, today);
+      const c = cellInfo(docs[`${ds}__${tech}`], feries[ds], ds, today, tech);
       return `<td class="p-0"><button data-act="pt-cell" data-tech="${esc(tech)}" data-date="${ds}" class="w-9 h-9 text-[11px] font-bold ${PT_CLS[c.cls]}" title="${esc(c.title)}">${esc(c.text)}${c.depl ? '<sup class="text-[8px] text-violet-700">D</sup>' : ""}</button></td>`;
     }).join("");
     const absTitle = Object.entries(s.motifs).map(([m, h]) => `${m} : ${fmtH(h)} h`).join("\n");
     return `<tr class="border-t border-slate-100"><th class="sticky left-0 z-10 bg-white text-left px-3 py-2 font-bold text-slate-700 whitespace-nowrap">${esc(tech)}</th>${cells}<td class="px-3 text-center font-bold text-slate-800 whitespace-nowrap">${fmtH(s.worked)} h</td><td class="px-3 text-center whitespace-nowrap ${s.deplacements ? "text-violet-700 font-bold" : "text-slate-300"}" title="Jours avec déplacement (panier)">${s.deplacements || "·"}</td><td class="px-3 text-center text-red-700 whitespace-nowrap" title="${esc(absTitle)}">${s.abs ? fmtH(q4(s.abs / HEURES_JOUR)) + " j" : "·"}</td><td class="px-3 text-center whitespace-nowrap ${s.missing ? "text-amber-600 font-bold" : "text-slate-300"}">${s.missing || "·"}</td></tr>`;
   }).join("");
   const foot = days.map((ds) => {
-    const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds)).worked, 0);
+    const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds, tech)).worked, 0);
     return `<td class="text-center text-[10px] font-bold text-slate-500 py-2">${tot ? fmtH(tot) : ""}</td>`;
   }).join("");
-  const legend = [["full", "Journée complète"], ["part", "Journée partielle"], ["over", "Heures sup."], ["mixed", "Travail + absence"], ["absent", "Absence"], ["holiday", "Jour férié"], ["missing", "À compléter"]]
+  const legend = [["full", "Journée complète"], ["part", "Journée partielle"], ["over", "Heures sup."], ["mixed", "Travail + absence"], ["absent", "Absence"], ["holiday", "Jour férié"], ["etudes", "Études (E)"], ["missing", "À compléter"]]
     .map(([k, l]) => `<span class="inline-flex items-center gap-1 text-[11px] text-slate-600"><span class="inline-block w-4 h-4 rounded ${PT_CLS[k]} border border-slate-200"></span>${l}</span>`).join(" ")
     + ' <span class="inline-flex items-center gap-1 text-[11px] text-slate-600"><b class="text-violet-700">D</b> Déplacement (panier)</span>';
   return `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto custom-scroll"><table class="text-xs border-collapse min-w-full"><thead><tr><th class="sticky left-0 z-10 bg-slate-50 text-left px-3 py-2 text-slate-500">Technicien</th>${head}<th class="px-3 text-slate-500 whitespace-nowrap">Total</th><th class="px-3 text-violet-700 whitespace-nowrap">Dépl.</th><th class="px-3 text-slate-500 whitespace-nowrap">Absences</th><th class="px-3 text-slate-500 whitespace-nowrap">À compléter</th></tr></thead><tbody>${body}</tbody><tfoot><tr class="border-t-2 border-slate-200"><th class="sticky left-0 bg-slate-50 text-left px-3 py-2 text-slate-500">Total jour (h)</th>${foot}<td></td><td></td><td></td><td></td></tr></tfoot></table></div><div class="flex flex-wrap gap-x-4 gap-y-2 mt-3 px-1">${legend}</div><p class="text-xs text-slate-500 mt-2 px-1"><b class="text-violet-700">Déplacement</b> (panier) : plus d'une demi-journée (plus de ${fmtH(HEURES_JOUR / 2)} h) chez un client, ou 2 clients ou plus dans la journée. L'atelier seul compte comme journée normale.</p><p class="text-xs text-slate-400 mt-1 px-1">Samedi (9h–12h) : pré-rempli automatiquement à 3 h (Atelier) pour toute l'équipe. Touchez une case pour modifier (absence, travail continu ou 0 h).</p>`;
@@ -2276,13 +2293,13 @@ function openDayModal(tech, ds) {
   const toRow = (e) => e.type === "absence" ? { type: "absence", motif: e.motif || "Congé payé", heures: e.heures }
     : isAtelierEntry(e) ? { type: "atelier", heures: e.heures }
     : { type: "chantier", client: clientOf(e), detail: e.detail != null ? e.detail : String(e.chantier || "").replace(/\s*\[Aff\.[^\]]*\]\s*$/, "").split(" · ").slice(1).join(" · "), affaire: e.affaire || "", heures: e.heures, sourceId: e.sourceId || "", statut: e.statut || "confirme", interventionId: e.interventionId || "", fisav: e.fisav || "" };
-  const sat = isSaturday(ds), refH = dayRefHours(ds);
-  let rows = ex && Array.isArray(ex.entrees) ? ex.entrees.map(toRow) : (sat && !hol ? [{ type: "atelier", heures: HEURES_SAMEDI }] : []);
+  const sat = isSaturday(ds), studySat = isStudySaturday(ds, hol, tech), refH = dayRefHours(ds);
+  let rows = ex && Array.isArray(ex.entrees) ? ex.entrees.map(toRow) : (sat && !hol && !studySat ? [{ type: "atelier", heures: HEURES_SAMEDI }] : []);
   const fld = "px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", half = HEURES_JOUR / 2;
   const machinesOf = (nom) => ((clientsCache.find((c) => c.nom.toLowerCase() === String(nom || "").trim().toLowerCase()) || { machines: [] }).machines || []).map((mm) => `<option value="${esc(mm)}"></option>`).join("");
   const ov = document.createElement("div");
   ov.id = "ptDayModal"; ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-3";
-  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : sat ? ' · <span class="text-blue-700 font-bold">Samedi (9h–12h : 3 h par défaut)</span>' : ""}</p></div>
+  ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col"><div class="px-5 py-4 border-b bg-slate-50 rounded-t-2xl"><h3 class="text-lg font-bold text-slate-800">${esc(tech)}</h3><p class="text-sm text-slate-500">${esc(fmtDate(ds))}${hol ? ` · <span class="text-violet-700 font-bold">Jour férié : ${esc(hol.libelle || "")}</span>` : studySat ? ' · <span class="text-teal-700 font-bold">Samedi — Études / Formation (E)</span>' : sat ? ' · <span class="text-blue-700 font-bold">Samedi (9h–12h : 3 h par défaut)</span>' : ""}</p></div>
     <div id="ptRows" class="p-4 overflow-y-auto space-y-3 flex-1"></div>
     <datalist id="ptClients">${clientsCache.map((c) => `<option value="${esc(c.nom)}"></option>`).join("")}</datalist>
     <div class="px-4 pb-2 flex flex-wrap gap-2"><button data-pt="add-client" class="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg">+ Chez un client</button><button data-pt="add-atelier" class="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-lg">+ Atelier</button><button data-pt="add-abs" class="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg">+ Absence</button>${isAdmin && !locked ? `<button data-pt="set-holiday" class="px-3 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-calendar-xmark mr-1"></i>${hol ? "Modifier / Retirer férié" : "Jour férié (toute l'équipe)"}</button>` : ""}</div>
@@ -2298,7 +2315,7 @@ function openDayModal(tech, ds) {
     const ent = asEntries(), t = dayTotals(ent), tot = t.worked + t.abs, di = deplacementInfo(ent);
     const el = $("ptTotal");
     el.className = "px-5 text-xs font-bold " + (tot > 24 ? "text-red-600" : tot > 12 ? "text-amber-600" : "text-slate-600");
-    el.textContent = rows.length ? `Total : ${fmtH(t.worked)} h travaillées` + (t.abs ? ` + ${fmtH(t.abs)} h d'absence` : "") + (tot > 12 ? "  (vérifiez : journée très longue)" : "") : (hol ? "Jour férié pour toute l'équipe (F). Ajoutez une ligne uniquement si ce technicien a travaillé." : "Ajoutez une ligne : chez un client, atelier ou absence.");
+    el.textContent = rows.length ? `Total : ${fmtH(t.worked)} h travaillées` + (t.abs ? ` + ${fmtH(t.abs)} h d'absence` : "") + (tot > 12 ? "  (vérifiez : journée très longue)" : "") : (hol ? "Jour férié pour toute l'équipe (F). Ajoutez une ligne uniquement si ce technicien a travaillé." : studySat ? "Samedi en Études / Formation (E) : 0 h comptée, aucune absence. Ajoutez une ligne uniquement si ce technicien a travaillé." : "Ajoutez une ligne : chez un client, atelier ou absence.");
     const d = $("ptDepl");
     if (t.worked > 0) { d.className = "px-5 pb-2 text-xs font-bold " + (di.deplacement ? "text-violet-700" : "text-slate-500"); d.textContent = di.deplacement ? `Déplacement (panier) : OUI, ${di.reason}` : "Déplacement : non, journée normale"; }
     else { d.textContent = ""; }
@@ -2932,7 +2949,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v60", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v61", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
@@ -2958,12 +2975,17 @@ function openAdminSettingsModal() {
       <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-sliders text-brand-600 mr-2"></i>Paramètres &amp; Sauvegarde</h3><p class="text-xs text-slate-500 mt-0.5">Réservé à l'administrateur A2CIM</p></div>
       <button type="button" data-close class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <form id="formAdminSettings" class="space-y-3">
+    <form id="formAdminSettings" class="space-y-4">
       <div>
         <label class="block text-xs font-bold text-slate-600 mb-1">Email de la comptabilité</label>
         <input type="email" name="compta_email" required value="${esc((appSettings && appSettings.compta_email) || "compta@a2cim.net")}" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
       </div>
-      <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-sm">Enregistrer l'email</button>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Études / Formation le samedi (statut « E » automatique)</label>
+        <p class="text-[11px] text-slate-500 mb-2">Les techniciens cochés passent en <b>E</b> (0 h, hors absence) chaque samedi, sauf si des heures sont saisies.</p>
+        <div class="grid grid-cols-2 gap-2 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">${TECHS.map((n) => `<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="etudes_samedi" value="${esc(n)}" ${isStudyTech(n) ? "checked" : ""} class="w-4 h-4 rounded border-slate-300 text-teal-600"><span>${esc(n)}</span></label>`).join("")}</div>
+      </div>
+      <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-sm">Enregistrer les paramètres</button>
     </form>
     <div class="border-t pt-4 space-y-2">
       <p class="text-xs font-bold text-slate-600">Sauvegarde complète de la base Firestore</p>
@@ -2976,9 +2998,11 @@ function openAdminSettingsModal() {
   ov.querySelector("#btnExportJsonBackup").addEventListener("click", () => exportFullBackupJson());
   ov.querySelector("#formAdminSettings").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const email = String(new FormData(e.target).get("compta_email") || "").trim();
+    const fd = new FormData(e.target);
+    const email = String(fd.get("compta_email") || "").trim();
     if (!email) return;
-    await safe(() => setDoc(doc(db, "settings", "general"), { compta_email: email, maj: serverTimestamp(), maj_par: currentUser.email }, { merge: true }), "Email comptabilité enregistré.");
+    const etudes_samedi = fd.getAll("etudes_samedi");
+    await safe(() => setDoc(doc(db, "settings", "general"), { compta_email: email, etudes_samedi, maj: serverTimestamp(), maj_par: currentUser.email }, { merge: true }), "Paramètres enregistrés.");
     ov.remove();
   });
 }
