@@ -2246,7 +2246,8 @@ function presenceHTML(techs, days, docs, feries, today) {
       return `<td class="p-0"><button data-act="pt-cell" data-tech="${esc(tech)}" data-date="${ds}" class="w-9 h-9 text-[11px] font-bold ${PT_CLS[c.cls]}" title="${esc(c.title)}">${esc(c.text)}${c.depl ? '<sup class="text-[8px] text-violet-700">D</sup>' : ""}</button></td>`;
     }).join("");
     const absTitle = Object.entries(s.motifs).map(([m, h]) => `${m} : ${fmtH(h)} h`).join("\n");
-    return `<tr class="border-t border-slate-100"><th class="sticky left-0 z-10 bg-white text-left px-3 py-2 font-bold text-slate-700 whitespace-nowrap">${esc(tech)}</th>${cells}<td class="px-3 text-center font-bold text-slate-800 whitespace-nowrap">${fmtH(s.worked)} h</td><td class="px-3 text-center whitespace-nowrap ${s.deplacements ? "text-violet-700 font-bold" : "text-slate-300"}" title="Jours avec déplacement (panier)">${s.deplacements || "·"}</td><td class="px-3 text-center text-red-700 whitespace-nowrap" title="${esc(absTitle)}">${s.abs ? fmtH(q4(s.abs / HEURES_JOUR)) + " j" : "·"}</td><td class="px-3 text-center whitespace-nowrap ${s.missing ? "text-amber-600 font-bold" : "text-slate-300"}">${s.missing || "·"}</td></tr>`;
+    const fillBtn = !ptClotures[ptMonth] ? `<button type="button" data-act="pt-fill-atelier" data-tech="${esc(tech)}" title="Remplir tous les jours ouvrés vides (lun–ven) en 8 h Atelier" class="ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 hover:bg-brand-100 text-slate-500 hover:text-brand-700 transition-colors"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : "";
+    return `<tr class="border-t border-slate-100"><th class="sticky left-0 z-10 bg-white text-left px-3 py-2 font-bold text-slate-700 whitespace-nowrap"><span class="inline-flex items-center">${esc(tech)}${fillBtn}</span></th>${cells}<td class="px-3 text-center font-bold text-slate-800 whitespace-nowrap">${fmtH(s.worked)} h</td><td class="px-3 text-center whitespace-nowrap ${s.deplacements ? "text-violet-700 font-bold" : "text-slate-300"}" title="Jours avec déplacement (panier)">${s.deplacements || "·"}</td><td class="px-3 text-center text-red-700 whitespace-nowrap" title="${esc(absTitle)}">${s.abs ? fmtH(q4(s.abs / HEURES_JOUR)) + " j" : "·"}</td><td class="px-3 text-center whitespace-nowrap ${s.missing ? "text-amber-600 font-bold" : "text-slate-300"}">${s.missing || "·"}</td></tr>`;
   }).join("");
   const foot = days.map((ds) => {
     const tot = techs.reduce((n, tech) => n + dayTotals(effectiveEntries(docs[`${ds}__${tech}`], feries[ds], ds, tech)).worked, 0);
@@ -2447,6 +2448,35 @@ function openHolidayModal(ds) {
     await safe(() => setDoc(doc(db, "feries", pickedDate), { date: pickedDate, libelle }), `Jour férié enregistré (${fmtDate(pickedDate)}) pour toute l'équipe.`);
     ov.remove();
   });
+}
+
+
+async function fillTechAtelier(tech) {
+  if (!tech) return;
+  if (ptClotures[ptMonth]) return toast("Mois clôturé : déverrouillez-le d'abord.", "error");
+  if (!navigator.onLine) return toast("Connexion requise pour le remplissage automatique.", "error");
+  const days = monthDays(ptMonth);
+  const emptyDays = days.filter((ds) => {
+    if (isSunday(ds) || isSaturday(ds) || ptFeries[ds]) return false;
+    const d = ptDocs[`${ds}__${tech}`];
+    return !(d && Array.isArray(d.entrees) && d.entrees.length > 0);
+  });
+  if (emptyDays.length === 0) return toast(`Tous les jours ouvrés (lun–ven) de ${tech} sont déjà remplis pour ce mois.`, "info");
+  if (!confirm(`Remplir ${emptyDays.length} jour(s) ouvré(s) vide(s) de ${tech} en « ${HEURES_JOUR} h Atelier » pour ce mois ?\n\nLes jours déjà saisis, samedis, dimanches et jours fériés ne sont pas modifiés.`)) return;
+  try {
+    const batch = writeBatch(db);
+    emptyDays.forEach((ds) => {
+      batch.set(doc(db, "pointage", recurrenceId(ds, tech)), {
+        date: ds, tech, entrees: [{ type: "atelier", heures: HEURES_JOUR }],
+        maj: serverTimestamp(), maj_par: currentUser.email
+      });
+    });
+    await batch.commit();
+    toast(`${emptyDays.length} jour(s) rempli(s) en Atelier (${HEURES_JOUR} h) pour ${tech}.`, "success");
+  } catch (err) {
+    console.error("fillTechAtelier:", err);
+    toast("Remplissage échoué : " + (err.code || err.message), "error");
+  }
 }
 
 // PDF du mois : on remplit la zone d'impression dédiée, puis la boîte d'impression permet « Enregistrer au format PDF »
@@ -2949,7 +2979,7 @@ async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
   const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v61", collections: {} };
+  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v62", collections: {} };
   try {
     for (const name of cols) {
       const snap = await getDocs(collection(db, name));
@@ -3067,6 +3097,7 @@ document.addEventListener("click", (e) => {
     case "pt-sync": return syncMonthPointage();
     case "pt-compta": return openComptaEmailModal();
     case "pt-unlock": return unlockPointageMonth();
+    case "pt-fill-atelier": return fillTechAtelier(el.dataset.tech);
     case "admin-settings": return openAdminSettingsModal();
     case "del-piece":
       tempKitPieces = tempKitPieces.filter((p) => !(p.ref === ref && p.nom === nom));
