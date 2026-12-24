@@ -1,0 +1,40 @@
+.a68-pics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.a68-pics>div{display:grid;align-content:start;gap:4px}
+.a68-pics label{background:var(--wash,#f6f8fc);border:1px dashed #8291a980;display:grid;gap:7px;text-align:center;overflow:hidden;padding:13px 6px;border-radius:14px;font-size:14px;font-weight:600;cursor:pointer}
+.a68-pics input{width:1px;height:1px;position:absolute;clip-path:inset(100%)}
+.a68-pics label:focus-within{outline:2px solid #c92137}
+.a68-pics img{width:100%;height:112px;object-fit:contain}
+.a68-pics span,.a68-hint{font-size:13px;color:var(--dim,#526079);font-weight:400}
+.a68-pics button,.a68-caption button{color:var(--crimson,#bf1632);font-weight:600;min-height:38px;font-size:14px}
+.a68-caption{display:flex;align-items:center;justify-content:space-between;margin:10px 0 2px;font-weight:600;font-size:14px}
+.a68-caption+canvas{display:block;touch-action:none;width:100%;max-width:540px;aspect-ratio:820/220;background:#fff;border:1px solid #bdc7d7;border-radius:12px;margin-bottom:5px}
+.a68-qr{display:grid;justify-items:center;gap:6px;text-align:center}
+.a68-qr canvas{width:min(100%,218px);image-rendering:pixelated}
+.a68-qr a{font-size:14px;color:var(--crimson,#c7162e);font-weight:600;padding:9px}
+#lockScreen{position:fixed;inset:0;z-index:9999;display:flex;align-items:safe center;justify-content:center;padding:22px 12px;overflow:auto;color:#152036;background:radial-gradient(ellipse at 20% 0,#fff 0%,#edf1f7 75%);font:15px/1.45 Inter,Arial,sans-serif;box-sizing:border-box}
+#lockScreen *{box-sizing:border-box}
+#lockScreen.hidden,#lockScreen[hidden],#lockScreen .hidden{display:none!important}
+body:has(#lockScreen:not(.hidden):not([hidden]))>:not(#lockScreen){visibility:hidden!important}
+#lockScreen .access{background:#fff;width:min(100%,410px);margin:auto 0;box-shadow:0 20px 56px #1b263c1a,0 3px 10px #1b263c07;border:1px solid #dfe5ee;border-radius:24px;overflow:hidden}
+#lockScreen .access-head{padding:14px 24px;display:flex;align-items:center;justify-content:space-between}
+#lockScreen .access-head img{width:96px;filter:contrast(1.25)}
+#lockScreen .access-head small{font-size:12px;color:#536173;letter-spacing:.08em;font-weight:700;text-transform:uppercase}
+#lockScreen .access-photo{color:white;background:linear-gradient(92deg,#07101ff2,#02142920),url(laser.webp) center 55%/cover;min-height:133px;display:flex;flex-direction:column;justify-content:end;gap:4px;padding:20px 25px}
+#lockScreen .access-photo span{font-size:11px;font-weight:700;letter-spacing:.17em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+#lockScreen .access-photo span:before{content:'';background:#fe3545;width:20px;height:3px}
+#lockScreen .access-photo h1{color:white;font-size:26px;letter-spacing:-.045em;font-weight:700;margin:0}
+#lockScreen form{padding:22px 25px 24px;display:grid;gap:15px}
+#lockScreen label{font-size:14px;font-weight:600;color:#24334b;display:grid;gap:6px}
+#lockScreen input:not([type=checkbox]),#lockScreen select{display:block;border-radius:11px;border:1px solid #dce1e9;background:#f6f8fb;min-height:48px;padding:10px 12px;width:100%;min-width:0;color:#1b263c;font:400 16px Inter,Arial,sans-serif}
+#lockScreen #loginRemember{width:20px;height:20px;margin:0;accent-color:#d11e32}
+#lockScreen .stay{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:34px}
+#lockScreen .passbox{position:relative;display:block}
+#lockScreen input#loginPassword{padding-right:92px}
+#lockScreen button{cursor:pointer;font:600 14px Inter,Arial,sans-serif}
+#lockScreen #voirMdp{position:absolute;right:0;top:0;height:100%;color:#495d79;padding:0 12px;border:none;background:none}
+#lockScreen #loginBtn{font-size:15px;font-weight:700;width:100%;border-radius:12px;color:white;background:#d71e33;box-shadow:0 4px 10px #c11d3724;min-height:50px;border:none}
+#lockScreen #loginBtn:disabled{opacity:.64}
+#lockScreen #authError{color:#bd112b;font-size:14px;margin:0}
+#lockScreen small{font-size:13px;color:#536179;display:block}
+#lockScreen [data-install]{color:#465570;justify-content:center}
+@media(max-height:760px){#lockScreen{padding-block:10px}#lockScreen .access-photo{min-height:92px;padding-block:14px}#lockScreen form{gap:9px;padding:15px 19px}#lockScreen .access-head{padding-block:8px}}

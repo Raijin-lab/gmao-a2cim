@@ -2,18 +2,36 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---------- Fonctions utilitaires ----------
     function signedIn() {
       return request.auth != null;
     }
-    // L'utilisateur doit avoir un document /users/{uid} (créé à la main dans la console)
     function isActive() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
     function isAdmin() {
+      return isActive() && userDoc().role == 'admin';
+    }
+    function isStaff() {
+      return isActive() && userDoc().role in ['admin', 'tech'];
+    }
+    function isClient() {
       return isActive()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+        && userDoc().role == 'client'
+        && userDoc().get('nom_client', '') != '';
+    }
+    function myClientName() {
+      return userDoc().nom_client;
+    }
+    function nomCompte() {
+      return userDoc().get('nom','') != '' ? userDoc().nom : request.auth.token.email;
+    }
+    function compteCourant(v) {
+      return v is map && v.uid == request.auth.uid && v.le == request.time && v.nom == nomCompte()
+        && v.keys().hasOnly(['uid','nom','le']);
     }
     function validStatut(d) {
       return d.statut in ['Planifié', 'En cours', 'Terminé', 'En retard', 'Archivé'];
@@ -22,107 +40,207 @@ service cloud.firestore {
       return d.type in ['Préventif', 'Curatif'];
     }
 
-    // ---------- Utilisateurs : lecture de son propre profil uniquement ----------
-    // role = 'admin' (chef) ou 'tech' (technicien)
+    function moisOuvert(date) {
+      return date is string
+        && date.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+        && !exists(/databases/$(database)/documents/clotures_pointage/$(date[0:7]));
+    }
+    function jourValide(d) {
+      return moisOuvert(d.date) && d.tech is string && d.tech.size() > 0
+        && d.entrees is list && d.entrees.size() <= 12;
+    }
     match /users/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
+      allow get: if signedIn() && request.auth.uid == uid;
       allow write: if false;
     }
 
-    // ---------- Parc clients : seul l'admin modifie ----------
     match /clients/{id} {
-      allow read: if isActive();
+      allow read: if isStaff() || (isClient() && resource.data.nom == myClientName());
       allow create, update, delete: if isAdmin();
     }
 
-    // ---------- Nomenclatures ----------
     match /kits/{id} {
-      allow read, create, update: if isActive();
+      allow read, create, update: if isStaff();
       allow delete: if isAdmin();
     }
 
-    // ---------- Hypertherm ----------
     match /hypertherm/{id} {
-      allow read: if isActive();
+      allow read: if isStaff();
       allow create, update, delete: if isAdmin();
     }
 
-    // ---------- Interventions ----------
     match /interventions/{id} {
-      allow read: if isActive();
-      allow create: if isActive()
-        && validStatut(request.resource.data)
-        && validType(request.resource.data)
-        && request.resource.data.client is string
-        && request.resource.data.machine is string
+      allow read: if isStaff() || (isClient() && resource.data.client == myClientName());
+      function avance() {
+        let d = request.resource.data;
+        let champs = d.diff(resource.data).affectedKeys();
+        return resource.data.statut in ['Planifié','En retard','En cours']
+          && resource.data.get('multiJours',false) != true
+          && d.duree68 is number && d.duree68 >= 0 && d.debut68 is number && d.debut68 >= 0
+          && ((d.statut == 'En cours' && champs.hasOnly(['debut68','duree68','statut']))
+          || (d.statut == 'Terminé' && d.debut68 == 0
+            && champs.hasOnly(['debut68','duree68','statut','finSav','suite_a_planifier'])
+            && compteCourant(d.finSav)
+            && d.suite_a_planifier == (resource.data.get('frequence','Ponctuel') != 'Ponctuel' && resource.data.get('frequence','') != '')));
+      }
+      function archiveAvecFiche() {
+        let d = request.resource.data;
+        let f = getAfter(/databases/$(database)/documents/historique_interventions/$(d.fichePointage)).data;
+        return d.diff(resource.data).affectedKeys().hasOnly(['statut','fichePointage','sourcePointage'])
+          && resource.data.statut != 'Archivé' && d.statut == 'Archivé'
+          && f.client == d.client && id in f.interventions_ids && compteCourant(f.clotureSav)
+          && ((resource.data.get('multiJours',false) == true && d.get('sourcePointage','') == resource.data.get('sourcePointage',''))
+            || (resource.data.statut == 'Terminé' && f.date_intervention == d.date && d.sourcePointage == 'fiche_' + d.fichePointage));
+      }
+      function affaireDeSaFiche() {
+        let f = getAfter(/databases/$(database)/documents/historique_interventions/$(resource.data.fichePointage)).data;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['affaire'])
+          && f.uid == request.auth.uid && f.modifie_le == request.time && id in f.interventions_ids
+          && f.numero_affaire == request.resource.data.affaire;
+      }
+      allow create: if isAdmin()
+        && validStatut(request.resource.data) && validType(request.resource.data)
+        && request.resource.data.client is string && request.resource.data.machine is string
         && request.resource.data.date is string;
-      allow update: if isActive()
-        && validStatut(request.resource.data)
-        && validType(request.resource.data);
+      allow update: if isStaff() && validStatut(request.resource.data) && validType(request.resource.data)
+        && (isAdmin() || avance() || (request.resource.data.statut == 'Archivé'
+          && ((resource.data.statut != 'Archivé' && archiveAvecFiche())
+            || (resource.data.statut == 'Archivé' && affaireDeSaFiche()))));
       allow delete: if isAdmin();
 
-      // Journal des passages d'un dossier multi-jours : saisie par toute l'équipe, suppression par l'admin ou l'auteur
       match /passages/{pid} {
-        allow read: if isActive();
-        allow create, update: if isActive()
+        allow read: if isStaff()
+          || (isClient() && get(/databases/$(database)/documents/interventions/$(id)).data.client == myClientName());
+        allow create, update: if isStaff()
           && request.resource.data.date is string
           && request.resource.data.tech is string
           && request.resource.data.travaux is string
-          && request.resource.data.qte is number;
-        allow delete: if isAdmin() || (isActive() && resource.data.get('uid', '') == request.auth.uid);
+          && request.resource.data.qte is number && request.resource.data.qte > 0
+          && moisOuvert(request.resource.data.date);
+        allow delete: if (isAdmin() || (isStaff() && resource.data.get('uid', '') == request.auth.uid)) && moisOuvert(resource.data.date);
       }
     }
 
-    // ---------- Historique des fiches : modifiable par admin/auteur, jamais supprimable ----------
+    // Lecture groupée des passages, y compris ceux dont le parent a été supprimé.
+    match /{path=**}/passages/{id} {
+      allow list: if isAdmin();
+    }
     match /historique_interventions/{id} {
-      allow read: if isActive();
-      allow create: if isActive()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.numero_fisav is string;
-      // Correction d'une fiche : admin (toutes) ou auteur (la sienne). Auteur et date de création non modifiables. Jamais de suppression.
-      allow update: if isActive()
-        && (isAdmin() || resource.data.get('uid', '') == request.auth.uid)
-        && request.resource.data.get('uid', null) == resource.data.get('uid', null)
-        && request.resource.data.get('timestamp_creation', null) == resource.data.get('timestamp_creation', null)
-        && request.resource.data.numero_fisav is string;
+      allow read: if isStaff() || (isClient() && resource.data.client == myClientName());
+      function estCloture() {
+        let d = request.resource.data;
+        let ids = resource.data.get('interventions_ids',[]);
+        return !('clotureSav' in resource.data) && ids is list
+          && d.diff(resource.data).affectedKeys().hasOnly(['clotureSav'])
+          && compteCourant(d.clotureSav)
+          && ((ids.size()==0 && resource.data.get('natureSav','') == 'libre')
+            || (ids.size()>0 && estArchivee(ids[0])));
+      }
+      function estArchivee(i) {
+        let t = getAfter(/databases/$(database)/documents/interventions/$(i)).data;
+        return t.statut == 'Archivé' && t.fichePointage == id && t.client == resource.data.client;
+      }
+      function corrige() {
+        let d=request.resource.data;
+        let ancien=resource.data.get('revisions',[]);
+        let journal=d.revisions;
+        let entree=journal[journal.size()-1];
+        return (isAdmin() || resource.data.get('uid','') == request.auth.uid)
+          && d.diff(resource.data).affectedKeys().hasOnly([
+            'numero_fisav','reference_intervention','numero_affaire','client','machine',
+            'date_intervention','date_tirage','date_validite','forfait_ref','forfait_nom',
+            'forfait_diag','diagnostic','type_fiche','travaux_realises','techniciens_intervenants',
+            'total_temps','total_heures','nb_deplacements','kilometrage','pieces68','photos68',
+            'modifie_le','modifie_par','modifie_nom','modifie_uid','revisions'])
+          && d.modifie_uid == request.auth.uid && d.modifie_nom == nomCompte()
+          && d.modifie_par == request.auth.token.email && d.modifie_le == request.time
+          && journal is list && journal.size() == ancien.size()+1 && journal == ancien.concat([entree])
+          && entree.uid == request.auth.uid && entree.par == request.auth.token.email
+          && entree.nom == nomCompte() && entree.champs is list && entree.avant is map;
+      }
+      allow create: if isStaff() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.redacteur_nom == nomCompte()
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.timestamp_creation == request.time
+        && request.resource.data.numero_fisav is string
+        && request.resource.data.interventions_ids is list
+        && !request.resource.data.keys().hasAny(['clotureSav','revisions','modifie_le','modifie_uid','modifie_par','modifie_nom']);
+      allow update: if isStaff() && request.resource.data.numero_fisav is string
+        && (estCloture() || corrige());
       allow delete: if false;
     }
 
-    // ---------- To-do list par technicien ----------
+    match /pieces_sav/{id} {
+      function fiche() {return get(/databases/$(database)/documents/historique_interventions/$(id)).data;}
+      function redacteur() {return getAfter(/databases/$(database)/documents/historique_interventions/$(id)).data;}
+      function image(k) {
+        let v=request.resource.data.get(k, '');
+        return v is string && v.size() < 250000 &&
+          (v == '' || v.matches('^data:image/(png|jpeg);base64,[a-zA-Z0-9+/=]+$'));
+      }
+      allow get: if isStaff() || (isClient() && fiche().client == myClientName());
+      allow list: if isAdmin();
+      allow create,update: if isStaff() && redacteur().get('pieces68',false) == true
+        && (isAdmin() || redacteur().uid == request.auth.uid)
+        && (redacteur().get('timestamp_creation',null) == request.time || redacteur().get('modifie_le',null) == request.time)
+        && request.resource.data.keys().hasOnly(['avant','apres','signature'])
+        && image('avant') && image('apres') && image('signature');
+    }
+
     match /taches/{id} {
-      allow read: if isActive();
-      allow create: if isActive()
-        && request.resource.data.titre is string && request.resource.data.titre.size() > 0
-        && request.resource.data.techs is list
-        && request.resource.data.statut in ['Ouvert', 'Terminé']
-        && request.resource.data.cree_uid == request.auth.uid;
-      allow update: if isActive()
-        && request.resource.data.statut in ['Ouvert', 'Terminé']
-        && request.resource.data.get('cree_uid', '') == resource.data.get('cree_uid', '');
-      allow delete: if isAdmin() || (isActive() && resource.data.get('cree_uid', '') == request.auth.uid);
+      allow read: if isStaff();
+      allow create, update, delete: if isAdmin();
     }
 
-    // ---------- Présence et chantiers : un document par technicien et par jour ----------
     match /pointage/{id} {
-      allow read: if isActive();
-      allow create, update: if isActive()
-        && request.resource.data.date is string
-        && request.resource.data.tech is string
-        && request.resource.data.entrees is list
-        && request.resource.data.entrees.size() <= 12;
+      allow read: if isStaff();
+      allow create: if isStaff() && jourValide(request.resource.data);
+      allow update: if isStaff() && jourValide(request.resource.data)
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.tech == resource.data.tech;
+      allow delete: if isAdmin() && moisOuvert(resource.data.date);
+    }
+
+    match /clotures_pointage/{ym} {
+      allow read: if isStaff();
+      allow create: if isAdmin() && ym.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+        && request.resource.data.ym == ym
+        && request.resource.data.valide_par == request.auth.token.email
+        && request.resource.data.valide_le == request.time
+        && request.resource.data.totaux is map;
       allow delete: if isAdmin();
     }
 
-    // ---------- Jours fériés (marqués par l'administrateur) ----------
+    match /journal_clotures/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.auteur == request.auth.uid
+        && request.resource.data.action in ['cloture', 'reouverture']
+        && request.resource.data.date == request.time
+        && request.resource.data.ym is string;
+    }
+
     match /feries/{id} {
-      allow read: if isActive();
-      allow create, update: if isAdmin()
-        && request.resource.data.date is string
+      allow read: if isStaff();
+      allow create, update: if isAdmin() && moisOuvert(id)
+        && request.resource.data.date == id
         && request.resource.data.libelle is string;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && moisOuvert(id);
     }
 
-    // ---------- Tout le reste est interdit ----------
+    match /counters/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.seq is int && request.resource.data.seq > 0;
+      allow update: if isStaff() && request.resource.data.seq is int
+        && request.resource.data.seq > resource.data.seq;
+    }
+
+    match /settings/{id} {
+      allow read: if isStaff();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
