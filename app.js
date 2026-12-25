@@ -837,7 +837,18 @@ window.fermerModalGroupe = function () { $("groupModal").classList.add("hidden")
 
 // Préparation de la fiche : l'archivage n'a lieu qu'APRÈS l'impression (voir prepareAndPrint)
 function redigerFicheGlobaleTerminee(groupKey) {
-  const g = groupedInterventionsGlobal[groupKey]; if (!g) return;
+  const g = groupedInterventionsGlobal[groupKey];
+  if (!g || !g.machines.length || g.machines.some(m => m.statut !== "Terminé")) return;
+  if (g.machines.length === 1) return zoneFiche(g.machines[0].id);
+  if (historiqueDB.some(h => !h.clotureSav && g.machines.some(m => h.interventions_ids?.includes(m.id)))) {
+    return toast("Une intervention de ce groupe possède déjà une fiche. Consultez l’historique ou sélectionnez une seule intervention.", "info");
+  }
+  preparerFicheTerminee(g);
+}
+
+// La fiche individuelle et le regroupement explicite utilisent le même modèle de tirage.
+function preparerFicheTerminee(g) {
+  const unique = g.machines.length === 1 ? g.machines[0] : null;
   const allParts = {}; const machinesList = []; const allTechs = new Set();
   g.machines.forEach((m) => {
     machinesList.push(m.machine);
@@ -856,28 +867,28 @@ function redigerFicheGlobaleTerminee(groupKey) {
   if ($("input_kilometrage")) $("input_kilometrage").value = "";
   if ($("input_affaire")) $("input_affaire").value = g.affaire || (g.machines.find((m) => m.affaire) || {}).affaire || "";
   $("input_client").value = g.client;
-  $("input_machine").value = `${g.machines.length} machine(s) (Voir détail)`;
+  $("input_machine").value = unique ? unique.machine : `${g.machines.length} machines (voir détail)`;
   $("input_date").value = g.machines[0]?.date || localDateStr();
   if ($("input_date_validite")) $("input_date_validite").value = localDateStr();
 
   if (g.type === "Préventif") {
-    $("input_forfait_ref").value = "PREV"; $("input_forfait_nom").value = "SAV-Préventif"; $("input_forfait_diag").value = "Maintenance Préventive Parc";
-    let t = `Dans le cadre du contrat de maintenance préventive A2CIM, une intervention a été réalisée sur un parc de ${g.machines.length} équipement(s).\n\n`;
-    t += `Machines concernées :\n- ${machinesList.join("\n- ")}\n\n`;
-    t += "📌 CONTRÔLES EFFECTUÉS SUR CHAQUE MACHINE :\n- Nettoyage et dépoussiérage intégral de la source et console.\n- Vérification des tensions, des sécurités et connectiques.\n- Contrôle des pressions et purge des circuits.\n";
+    $("input_forfait_ref").value = "PREV"; $("input_forfait_nom").value = "SAV-Préventif"; $("input_forfait_diag").value = unique ? "Maintenance préventive" : "Maintenance Préventive Parc";
+    let t = unique ? "" : `Dans le cadre du contrat de maintenance préventive A2CIM, une intervention a été réalisée sur un parc de ${g.machines.length} équipement(s).\n\n`;
+    if (!unique) t += `Machines concernées :\n- ${machinesList.join("\n- ")}\n\n`;
+    t += (unique ? "CONTRÔLES EFFECTUÉS" : "📌 CONTRÔLES EFFECTUÉS SUR CHAQUE MACHINE") + " :\n- Nettoyage et dépoussiérage intégral de la source et console.\n- Vérification des tensions, des sécurités et connectiques.\n- Contrôle des pressions et purge des circuits.\n";
     const keys = Object.keys(allParts);
     if (keys.length > 0) {
-      t += "\n⚙️ REMPLACEMENT GLOBAL DES CONSOMMABLES (Cumul du parc) :\n";
+      t += unique ? "\nREMPLACEMENT DES CONSOMMABLES :\n" : "\n⚙️ REMPLACEMENT GLOBAL DES CONSOMMABLES (Cumul du parc) :\n";
       keys.forEach((ref) => { t += `✓ ${allParts[ref].qte}x ${allParts[ref].nom} (Réf: ${ref})\n`; });
     }
-    t += "\n✅ Résultat : Ensemble des équipements remis en production.";
+    t += unique ? "\nRésultat : " : "\n✅ Résultat : Ensemble des équipements remis en production.";
     $("input_travaux").value = t;
   } else if (g.sousType === "Installation") {
     $("input_forfait_ref").value = "INSTALL"; $("input_forfait_nom").value = "SAV-Installation"; $("input_forfait_diag").value = "Installation et mise en service";
-    $("input_travaux").value = `Installation machine(s) : ${machinesList.join(", ")}\n\nDétail des travaux : `;
+    $("input_travaux").value = unique ? "Détail des travaux : " : `Installation machine(s) : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   } else {
-    $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = "Intervention Curative Multi-machines";
-    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
+    $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = unique ? "Intervention curative" : "Intervention curative multi-machines";
+    $("input_travaux").value = unique ? "Détail des travaux : " : `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   }
   const noms = [...allTechs].filter(t => TECHS.includes(t.toUpperCase()));
   $("fiche-tech-list").innerHTML = noms.map(nom => techRowHTML(nom)).join("") || techRowHTML();
@@ -1221,6 +1232,8 @@ window.prepareAndPrint = async function () {
     temps = recapTemps(techniciens);
     const liees = allInterventions.filter(x => window.__pendingArchive.includes(x.id));
     if (liees.length !== window.__pendingArchive.length) throw new Error("Intervention déjà archivée ou introuvable. Rouvrez la fiche.");
+    if (liees.length === 1 && String(liees[0].machine || "").trim() !== machineRaw)
+      throw new Error("Machine différente de l’intervention. Vérifiez la machine sélectionnée avant de valider.");
     if (liees.some(x => x.client !== clientRaw)) throw new Error("Client différent de celui de l’intervention.");
     if (liees.length && !liees.some(x => x.multiJours)) {
       if ([...temps.parTech.keys()].some(t => !TECHS.includes(t))) throw new Error("Sélectionnez un technicien de l’équipe.");
@@ -1445,6 +1458,18 @@ function setEditMode(id,etape=false) {
   } else { banner.classList.add("hidden"); }
 }
 
+// Ne jamais réécrire une archive à la lecture. Proposer la correction uniquement
+// dans le formulaire du rédacteur ou du responsable, sur un lien non ambigu.
+function reprendreMachineSav(ids) {
+  if (ids?.length !== 1 || $("input_machine").value.trim() !== "1 machine(s) (Voir détail)") return;
+  const m = allInterventions.find(x=>x.id===ids[0]) || archivedInterventions.find(x=>x.id===ids[0]);
+  if (!m?.machine || m.client !== $("input_client").value || m.date !== $("input_date").value) return;
+  $("input_machine").value = m.machine;
+  if ($("input_forfait_diag").value === "Intervention Curative Multi-machines")
+    $("input_forfait_diag").value = "Intervention curative";
+  toast("Machine reprise de l’intervention. Vérifiez la fiche avant de l’enregistrer.", "info");
+}
+
 function openFiche(id) {
   if(!peutCorrigerSav(historiqueDB.find(x=>x.id===id)))return;
   const h = historiqueDB.find((x) => x.id === id); if (!h) return;
@@ -1473,6 +1498,7 @@ function openFiche(id) {
   window.__pendingArchive = [];
   pro68?.media(h);
   setEditMode(id);
+  reprendreMachineSav(h.interventions_ids);
   showView("fiches");
 }
 
@@ -2049,7 +2075,7 @@ function openAddModalFor(type, sousType) {
   }
 }
 
-// Fiche d'une intervention terminée : on retrouve son groupe (même client/date/type) comme sur le tableau de bord
+// Depuis une ligne ou le tableau de bord, conserver exclusivement l’identifiant choisi.
 function zoneFiche(id) {
   const saved=historiqueDB.find(h=>h.interventions_ids?.includes(id)&&!h.clotureSav);
   if(saved){
@@ -2057,9 +2083,12 @@ function zoneFiche(id) {
     $('historiqueSearch').value=historiqueFilter;renderHistorique();showView('historique');
     return toast("Cette fiche existe déjà. Vous pouvez la consulter ou la clôturer ici.","info");
   }
-  const key = Object.keys(groupedInterventionsGlobal).find((k) => groupedInterventionsGlobal[k].machines.some((m) => m.id === id));
-  if (!key) return toast("Intervention introuvable : rechargez la page.", "error");
-  redigerFicheGlobaleTerminee(key);
+  const intervention = allInterventions.find(m => m.id === id);
+  if (!intervention || intervention.statut !== "Terminé")
+    return toast("Intervention absente ou non terminée. Vérifiez le planning.", "error");
+  if (!String(intervention.machine || "").trim())
+    return toast("Machine manquante sur l’intervention. Contactez le responsable.", "error");
+  preparerFicheTerminee({ ...intervention, machines: [intervention] });
 }
 
 ["curatif", "preventif"].forEach((k) => {
@@ -4079,6 +4108,7 @@ function initialiser68(){
   fields().forEach(el=>el.value=d.fields[el.id]??'');
   $("fiche-tech-list").innerHTML=d.techs.map(t=>techRowHTML(...t)).join('');
   window.__pendingArchive=d.ids;setEditMode(d.id,!!d.etape);
+  reprendreMachineSav(d.id ? historiqueDB.find(h=>h.id===d.id)?.interventions_ids : d.ids);
   epoch++;images=d.images;oldMedia=!!d.oldMedia;dirty=true;loaded=true;attach();status("Brouillon restauré. Vérifiez les heures avant validation.");
  }
  function saved(annexes){
