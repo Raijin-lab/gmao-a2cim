@@ -18,14 +18,7 @@ service cloud.firestore {
     function isStaff() {
       return isActive() && userDoc().role in ['admin', 'tech'];
     }
-    function isClient() {
-      return isActive()
-        && userDoc().role == 'client'
-        && userDoc().get('nom_client', '') != '';
-    }
-    function myClientName() {
-      return userDoc().nom_client;
-    }
+    // Espace client suspendu. Les documents métier sont réservés au personnel.
     function nomCompte() {
       return userDoc().get('nom','') != '' ? userDoc().nom : request.auth.token.email;
     }
@@ -55,7 +48,7 @@ service cloud.firestore {
     }
 
     match /clients/{id} {
-      allow read: if isStaff() || (isClient() && resource.data.nom == myClientName());
+      allow read: if isStaff();
       allow create, update, delete: if isAdmin();
     }
 
@@ -70,7 +63,7 @@ service cloud.firestore {
     }
 
     match /interventions/{id} {
-      allow read: if isStaff() || (isClient() && resource.data.client == myClientName());
+      allow read: if isStaff();
       function avance() {
         let d = request.resource.data;
         let champs = d.diff(resource.data).affectedKeys();
@@ -109,8 +102,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
 
       match /passages/{pid} {
-        allow read: if isStaff()
-          || (isClient() && get(/databases/$(database)/documents/interventions/$(id)).data.client == myClientName());
+        allow read: if isStaff();
         allow create, update: if isStaff()
           && request.resource.data.date is string
           && request.resource.data.tech is string
@@ -126,7 +118,7 @@ service cloud.firestore {
       allow list: if isAdmin();
     }
     match /historique_interventions/{id} {
-      allow read: if isStaff() || (isClient() && resource.data.client == myClientName());
+      allow read: if isStaff();
       function estCloture() {
         let d = request.resource.data;
         let ids = resource.data.get('interventions_ids',[]);
@@ -171,14 +163,13 @@ service cloud.firestore {
     }
 
     match /pieces_sav/{id} {
-      function fiche() {return get(/databases/$(database)/documents/historique_interventions/$(id)).data;}
       function redacteur() {return getAfter(/databases/$(database)/documents/historique_interventions/$(id)).data;}
       function image(k) {
         let v=request.resource.data.get(k, '');
         return v is string && v.size() < 250000 &&
           (v == '' || v.matches('^data:image/(png|jpeg);base64,[a-zA-Z0-9+/=]+$'));
       }
-      allow get: if isStaff() || (isClient() && fiche().client == myClientName());
+      allow get: if isStaff();
       allow list: if isAdmin();
       allow create,update: if isStaff() && redacteur().get('pieces68',false) == true
         && (isAdmin() || redacteur().uid == request.auth.uid)

@@ -117,9 +117,11 @@ async function profilActif() {
   try {
     const snap = await getDoc(doc(db, "users", currentUser.uid));
     const profil = snap.data();
-    if (!profil || !["admin", "tech", "client"].includes(profil.role) ||
-        (profil.role === "client" && !String(profil.nom_client || "").trim())) {
-      alert("Profil absent ou incomplet. Contactez l’administrateur.");
+    // Vérifier le rôle avant de charger une collection, y compris depuis le cache local.
+    if (!profil || !["admin", "tech"].includes(profil.role)) {
+      alert(profil?.role === "client"
+        ? "L’espace client est temporairement suspendu. Contactez le service après-vente A2CIM."
+        : "Profil absent ou incomplet. Contactez l’administrateur.");
       await logout();
       throw new Error("Profil non valide");
     }
