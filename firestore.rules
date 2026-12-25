@@ -189,7 +189,13 @@ service cloud.firestore {
 
     match /taches/{id} {
       allow read: if isStaff();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && userDoc().get('fonction', '') == 'directeur'
+        && request.resource.data.cree_uid == request.auth.uid
+        && request.resource.data.cree_par == request.auth.token.email
+        && request.resource.data.cree_le == request.time;
+      allow update: if isAdmin() && !request.resource.data.diff(resource.data)
+        .affectedKeys().hasAny(['cree_uid', 'cree_par', 'cree_le']);
+      allow delete: if isAdmin();
     }
 
     match /pointage/{id} {

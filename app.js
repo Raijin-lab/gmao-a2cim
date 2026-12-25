@@ -22,6 +22,14 @@ const p2 = (n) => String(n).padStart(2, "0");
 const localDateStr = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const parseLocal = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const recurrenceId = (...parts) => parts.join("__").replace(/[^\w-]/g, "_");
+// Les anciens pointages et passages gardent leur clé pour ne pas dédoubler une journée.
+const ancienNomTech = "O. LAFNISHA", nomCorrigeTech = "O.LAFNICHA";
+const nomEquipe = n => typeof n === "string" && /^O\.\s*LAFNI(?:SH|CH)A$/i.test(n.trim()) ? nomCorrigeTech : n;
+const affectationEquipe = s => typeof s === "string" ? s.split(",").map(n => nomEquipe(n.trim())).join(", ") : s;
+const idJourTech = (date, tech) => recurrenceId(date, nomEquipe(tech) === nomCorrigeTech ? ancienNomTech : tech);
+const nomJour = (snap, tech) => snap.data()?.tech === ancienNomTech && tech === nomCorrigeTech ? ancienNomTech : tech;
+const passageEquipe = p => ({...p, tech:nomEquipe(p.tech)});
+const lignesEquipe = lignes => lignes?.map(t => ({...t,nom:nomEquipe(t.nom)}));
 const kitKey = (c, m) => `${c}||${m}`;
 const formatChantierLabel = (client, detail, affaire) => { const base = detail ? `${client} · ${detail}` : client; return affaire ? `${base} [Aff. ${affaire}]` : base; };
 async function allocateAutoAffaire(dateStr) {
@@ -124,6 +132,9 @@ async function profilActif() {
 const profil = await profilActif();
 const userRole = profil.role;
 const isAdmin = userRole === "admin", isClient = userRole === "client", isStaff = isAdmin || userRole === "tech";
+// La fonction de direction complète le rôle admin des versions précédentes.
+const isDirecteur = isAdmin && profil.fonction === "directeur";
+const titreInterne = isDirecteur ? "Directeur général" : "Responsable SAV";
 let myTech = String(profil.nom || "");
 const myClientName = String(profil.nom_client || "").trim();
 
@@ -186,8 +197,6 @@ function applyRoleUI() {
   if (!isAdmin) {
     document.querySelectorAll('[data-act="zone-new"],#addInterventionBtn,#btnSubmit,#btnDeleteEvent').forEach(b=>{b.hidden=true;b.disabled=true;b.classList.add("hidden")});
     ["formAddClient", "formAddHypertherm"].forEach((id) => { const f = $(id); if (f && f.parentElement) f.parentElement.classList.add("hidden"); });
-    const btnNewTodo = document.querySelector('[data-act="todo-new"]');
-    if (btnNewTodo) btnNewTodo.classList.add("hidden");
     const ptAdminActions = document.querySelectorAll('[data-act="pt-holiday-btn"], [data-act="pt-sync"], [data-act="pt-compta"], [data-act="pt-unlock"], [data-act="pt-fill-atelier"]');
     ptAdminActions.forEach((el) => el.classList.add("hidden"));
   }
@@ -200,7 +209,6 @@ function applyRoleUI() {
     if ($("dashSub")) $("dashSub").textContent = "Suivi en temps réel de votre parc machines, planning préventif et fiches SAV.";
   }
   const aside = document.querySelector("aside");
-  const roleLabel = isAdmin ? "Admin" : isClient ? `Client · ${myClientName}` : "Technicien";
   const mainSettings = isAdmin ? '<button data-act="admin-settings" title="Paramètres"><svg class="i-sav" aria-hidden="true"><use href="#sav-SlidersHorizontal"></use></svg><span>Paramètres</span></button>':'';
   if(aside)aside.insertAdjacentHTML('beforeend','<div class="sv-sidefoot">'+mainSettings+'<button data-install title="Installer l’application"><svg class="i-sav" aria-hidden="true"><use href="#sav-ArrowUpRight"></use></svg><span>Installer l’application</span></button><button data-act="logout" title="Déconnexion"><svg class="i-sav" aria-hidden="true"><use href="#sav-LogOut"></use></svg><span>Déconnexion</span></button></div>');
   const mobileHeader = document.querySelector("div.flex-1 > header");
@@ -767,6 +775,7 @@ onSnapshot(interventionsQuery, ...(window.Atelier?[{includeMetadataChanges:true}
   const docsSorted = snapshot.docs.map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }));
   if (isClient) docsSorted.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
   docsSorted.forEach((data) => {
+    data.technicien = affectationEquipe(data.technicien);
     knownIds.add(data.id);
     if (data.statut === "Archivé") { archivedInterventions.push(data); return; }
     allInterventions.push(data);
@@ -1034,8 +1043,8 @@ navLinks.forEach((link) => link.addEventListener("click", (e) => { e.preventDefa
 // FICHE D'INTERVENTION (SAISIE, OCR, IMPRESSION)
 // ---------------------------------------------------------------------
 function techRowHTML(name = "", qty = 1, unit = "Heure(s)") {
-  const list = typeof TECHS !== "undefined" && TECHS.length ? TECHS : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
-  const cleanName = String(name || "").trim();
+  const list = typeof TECHS !== "undefined" && TECHS.length ? TECHS : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O.LAFNICHA", "ZOUHAIR"];
+  const cleanName = nomEquipe(String(name || "").trim());
   const matched = list.find((t) => t.toLowerCase() === cleanName.toLowerCase()) || cleanName;
   const opts = ['<option value="">— Technicien —</option>']
     .concat(list.map((t) => `<option value="${esc(t)}"${matched === t ? " selected" : ""}>${esc(t)}</option>`));
@@ -1110,7 +1119,7 @@ async function archivePending(ids, ficheId, depuisHistorique=false) {
       }
       if(liste.some(i=>i.statut!=="Terminé"))throw Error("Terminez d’abord les interventions liées.");
       if (fp.date !== first.date) throw new Error("Date différente de l’intervention. Corrigez la date avant d’archiver.");
-      const { parTech } = recapTemps(fp.techs);
+      const { parTech } = recapTemps(lignesEquipe(fp.techs));
       if (!parTech.size || [...parTech.keys()].some(n => !TECHS.includes(n)))
         throw new Error("Vérifiez les techniciens de la fiche.");
       const detail = ids.length > 1 ? first.type + " (" + ids.length + " mach.)" :
@@ -1119,7 +1128,7 @@ async function archivePending(ids, ficheId, depuisHistorique=false) {
       const sources = new Set(liste.flatMap(i => [i.sourcePointage, "cur_" + i.id]).filter(Boolean));
       sources.add((first.type === "Préventif" ? "prev_" : "cur_parc_") + recurrenceId(first.client, first.date));
       const techs = [...new Set([...parTech.keys(), ...liste.flatMap(x => parseTechList(x.technicien))])];
-      const jours = await Promise.all(techs.map(t => tx.get(doc(db, "pointage", recurrenceId(first.date, t)))));
+      const jours = await Promise.all(techs.map(t => tx.get(doc(db, "pointage", idJourTech(first.date, t)))));
       const affaire = fp.affaire || first.affaire || "";
       jours.forEach((jour, i) => {
         const tech = techs[i];
@@ -1137,7 +1146,7 @@ async function archivePending(ids, ficheId, depuisHistorique=false) {
         });
         else if (avant.length === entrees.length) return;
         verifierJour(entrees);
-        tx.set(jour.ref, { date: first.date, tech, entrees, maj: serverTimestamp(), maj_par: currentUser.email });
+        tx.set(jour.ref, { date: first.date, tech:nomJour(jour,tech), entrees, maj: serverTimestamp(), maj_par: currentUser.email });
       });
       tx.update(ficheRef,{clotureSav:acteurSav()});
       refs.forEach(ref => tx.update(ref, { statut: "Archivé", sourcePointage: sourceId, fichePointage: ficheId }));
@@ -1177,11 +1186,11 @@ async function corrigerFiche(ref, changements, annexes=null) {
       if (lies.length) {
         if (apres.client !== avant.client || apres.date_intervention !== avant.date_intervention)
           throw new Error("Conservez le client et la date de la fiche déjà pointée.");
-        const heures = recapTemps(apres.techniciens_intervenants).parTech;
+        const heures = recapTemps(lignesEquipe(apres.techniciens_intervenants)).parTech;
         if (!heures.size || [...heures.keys()].some(n => !TECHS.includes(n)))
           throw new Error("Technicien absent ou inconnu.");
         const date = avant.date_intervention, client = avant.client;
-        const jours = await Promise.all(TECHS.map(t => tx.get(doc(db,"pointage",recurrenceId(date,t)))));
+        const jours = await Promise.all(TECHS.map(t => tx.get(doc(db,"pointage",idJourTech(date,t)))));
         const sourceId = "fiche_" + original.id;
         const modele = jours.flatMap(d => d.data()?.entrees || []).find(e => e.sourceId === sourceId);
         if (!modele) throw new Error("Pointage lié introuvable. Vérifiez la journée.");
@@ -1198,7 +1207,7 @@ async function corrigerFiche(ref, changements, annexes=null) {
               fisav:apres.numero_fisav, heures:changementTemps ? heures.get(tech) : base.heures });
           }
           verifierJour(entrees);
-          tx.set(jour.ref,{date,tech,entrees,maj:serverTimestamp(),maj_par:currentUser.email});
+          tx.set(jour.ref,{date,tech:nomJour(jour,tech),entrees,maj:serverTimestamp(),maj_par:currentUser.email});
         });
         if (apres.numero_affaire !== avant.numero_affaire) lies.forEach(d => tx.update(d.ref,{affaire}));
       }
@@ -1404,7 +1413,7 @@ function renderHistorique() {
   if (list.length === 0) { c.innerHTML = '<p class="text-slate-400 text-sm italic py-4 text-center">Aucune fiche trouvée.</p>'; return; }
   const carte = (h) => {
     const date = h.date_intervention ? parseLocal(h.date_intervention).toLocaleDateString("fr-FR") : "";
-    const techs = (h.techniciens_intervenants || []).map((t) => t.nom).join(", ");
+    const techs = (h.techniciens_intervenants || []).map((t) => nomEquipe(t.nom)).join(", ");
     const canEdit = peutCorrigerSav(h);
     const typ = ficheType(h);
     const reopenId = isAdmin ? (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours)) : null;
@@ -1602,7 +1611,7 @@ function openDossier(id) {
     </div>` : `<div class="p-3 border-t bg-slate-50 rounded-b-2xl text-center"><button data-act="dossier-close" class="px-6 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-sm">Fermer</button></div>`}</div>`;
   document.body.appendChild(ov);
   dossierUnsub = onSnapshot(query(collection(db, "interventions", id, "passages"), orderBy("date", "asc")), (snap) => {
-    dossierData = { id, passages: snap.docs.map((d) => ({ ...d.data(), id: d.id })) };
+    dossierData = { id, passages: snap.docs.map((d) => ({ ...passageEquipe(d.data()), id: d.id })) };
     renderDossierBody();
   }, onListenError("passages"));
 }
@@ -1658,7 +1667,7 @@ function openPassageForm(dossierId, passageId) {
 async function enregistrerPassages(dossierId, p) {
   const date = p.date;
   const lignes = [...new Set(p.techs)].map(tech => {
-    const id = recurrenceId(date,tech);
+    const id = idJourTech(date,tech);
     return { tech, id, passage:doc(db,"interventions",dossierId,"passages",id),
       presence:doc(db,"pointage",id), ancien:dossierData.passages.find(x => x.id === id) };
   });
@@ -1671,7 +1680,7 @@ async function enregistrerPassages(dossierId, p) {
     const jours = await Promise.all(lignes.map(x => tx.get(x.presence)));
     lignes.forEach(({tech,id,passage,presence,ancien},i) => {
       const actuel = passages[i].data();
-      if (cleStable(actuel ? {...actuel,id} : null) !== cleStable(ancien || null))
+      if (cleStable(actuel ? {...passageEquipe(actuel),id} : null) !== cleStable(ancien || null))
         throw new Error("Le passage a changé. Rouvrez le dossier avant de le modifier.");
       const sourceId = "dossier_" + dossierId + "_" + id;
       const entrees = (jours[i].data()?.entrees || []).filter(e => e.sourceId !== sourceId);
@@ -1680,7 +1689,7 @@ async function enregistrerPassages(dossierId, p) {
       verifierJour(entrees);
       tx.set(passage,{date,tech,qte:p.qte,unite:p.unite,travaux:p.travaux,
         uid:actuel?.uid || currentUser.uid,email:actuel?.email || currentUser.email,maj:serverTimestamp(),maj_par:currentUser.email});
-      tx.set(presence,{date,tech,entrees,maj:serverTimestamp(),maj_par:currentUser.email});
+      tx.set(presence,{date,tech:nomJour(jours[i],tech),entrees,maj:serverTimestamp(),maj_par:currentUser.email});
     });
   });
 }
@@ -1690,7 +1699,7 @@ async function savePassage(dossierId, p) {
   if (p.techs.length === 0) { toast("Cochez au moins un technicien.", "error"); return false; }
   if (!(p.qte > 0) || !Number.isFinite(p.qte) || enHeures(p.qte, p.unite) > 24) { toast("Indiquez une durée positive, au maximum 24 h par passage.", "error"); return false; }
   if (!p.travaux) { toast("Décrivez les travaux réalisés.", "error"); return false; }
-  const existing = p.techs.filter((t) => dossierData.passages.some((x) => x.id === recurrenceId(p.date, t)));
+  const existing = p.techs.filter((t) => dossierData.passages.some((x) => x.id === idJourTech(p.date, t)));
   if (existing.length > 0 && !confirm(`Une saisie existe déjà ce jour-là pour : ${existing.join(", ")}.\nLa remplacer ?`)) return false;
   try {
     if (navigator.onLine) {
@@ -1702,7 +1711,7 @@ async function savePassage(dossierId, p) {
     // une synchronisation tant que le serveur n’a pas accepté les données.
     const batch = writeBatch(db);
     p.techs.forEach((t) => {
-      batch.set(doc(db, "interventions", dossierId, "passages", recurrenceId(p.date, t)), {
+      batch.set(doc(db, "interventions", dossierId, "passages", idJourTech(p.date, t)), {
         date: p.date, tech: t, qte: p.qte, unite: p.unite === "Jour(s)" ? "Jour(s)" : "Heure(s)", travaux: p.travaux,
         uid: currentUser.uid, email: currentUser.email, maj: serverTimestamp()
       });
@@ -1728,12 +1737,12 @@ function supprimerPassage(dossierId, passageId) {
   return safe(async () => {
     if (!p) throw new Error("Passage introuvable.");
     const ref = doc(db, "interventions", dossierId, "passages", passageId);
-    const id = recurrenceId(p.date, p.tech);
+    const id = idJourTech(p.date, p.tech);
     const jour = doc(db, "pointage", id);
     await runTransaction(db, async tx => {
       const avant = await tx.get(ref);
       const snap = await tx.get(jour);
-      if (!avant.exists() || cleStable({...avant.data(),id:passageId}) !== cleStable(p))
+      if (!avant.exists() || cleStable({...passageEquipe(avant.data()),id:passageId}) !== cleStable(p))
         throw new Error("Passage modifié entre-temps. Rouvrez le dossier.");
       const lignes = snap.data()?.entrees || [];
       const entrees = lignes.filter(e => e.sourceId !== "dossier_" + dossierId + "_" + id);
@@ -1753,7 +1762,7 @@ async function supprimerDossier(id) {
     batch.delete(doc(db, "interventions", id));
     await batch.commit();
     for (const p of passagesCopy) {
-      await removePointageSource(p.date, p.tech, "dossier_" + id + "_" + recurrenceId(p.date, p.tech));
+      await removePointageSource(p.date, p.tech, "dossier_" + id + "_" + idJourTech(p.date, p.tech));
     }
     closeDossier();
     toast("Dossier supprimé.", "success");
@@ -2103,13 +2112,13 @@ if ($("historiqueClient")) $("historiqueClient").addEventListener("change", (e) 
 // ---------------------------------------------------------------------
 const TECHS = (() => {
   const l = Array.from(document.querySelectorAll('input[name="tech"]')).map((cb) => cb.value);
-  return l.length ? l : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
+  return l.length ? l : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O.LAFNICHA", "ZOUHAIR"];
 })();
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignoré */ } }
 };
-myTech = TECHS.find((t) => t.toLowerCase() === myTech.trim().toLowerCase()) || ls.get("gmao_my_tech_"+currentUser.uid) || "";
+myTech = TECHS.find((t) => t.toLowerCase() === myTech.trim().toLowerCase()) || nomEquipe(ls.get("gmao_my_tech_"+currentUser.uid)) || "";
 
 // <PURE5>
 const HEURES_SAMEDI = 3;  // samedi matin standard (9h–12h) pré-rempli automatiquement
@@ -2129,7 +2138,7 @@ const isWeekend = (ds) => isSunday(ds);   // seul le dimanche est jour de repos 
 const dayRefHours = (ds) => (isSaturday(ds) ? HEURES_SAMEDI : HEURES_JOUR);
 const isStudyTech = (tech) => {
   const liste = ptClotures[ptMonth]?.etudes_samedi ?? appSettings.etudes_samedi;
-  return Array.isArray(liste) && liste.includes(tech);
+  return Array.isArray(liste) && liste.map(nomEquipe).includes(tech);
 };
 const isStudySaturday = (ds, holiday, tech) => isSaturday(ds) && !holiday && isStudyTech(tech);
 function effectiveEntries(doc, holiday, ds, tech = "") {
@@ -2530,13 +2539,13 @@ function todoSort(list) {
 
 // ---------- To-do list ----------
 let todoList = [];
-let todoTech = ls.get("gmao_todo_tech") || myTech || "ALL";
+let todoTech = isDirecteur ? "ALL" : myTech || nomEquipe(ls.get("gmao_todo_tech")) || "ALL";
 let todoStatus = "Ouvert";
 let todoSearch = "";
 
 if (isStaff) {
   onSnapshot(collection(db, "taches"), (snap) => {
-    todoList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    todoList = snap.docs.map((d) => { const t=d.data(); return {...t,techs:(t.techs || []).map(nomEquipe),id:d.id}; });
     renderTodo(); updateBadges();
   }, onListenError("taches"));
 }
@@ -2565,7 +2574,10 @@ function todoCardHTML(t) {
 function renderTodo() {
   const box = $("todo-container"); if (!box) return;
   const btnNewTodo = document.querySelector('[data-act="todo-new"]');
-  if (btnNewTodo) btnNewTodo.classList.toggle("hidden", !isAdmin);
+  if (btnNewTodo) {
+    btnNewTodo.disabled = btnNewTodo.hidden = !isDirecteur;
+    btnNewTodo.classList.toggle("hidden", !isDirecteur);
+  }
   const pill = (on, attrs, label, n) => `<button ${attrs} class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${on ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${esc(label)} <span class="${on ? "text-blue-100" : "text-slate-400"}">${n}</span></button>`;
   const openFor = (tech) => todoFilter(todoList, { tech, status: "Ouvert", q: todoSearch }).length;
   $("todo-techs").innerHTML = pill(todoTech === "ALL", 'data-act="todo-tech" data-tech="ALL"', "Tous", openFor("ALL")) +
@@ -2599,8 +2611,11 @@ function deleteTodo(id) {
 }
 
 function openTodoModal(id) {
-  if (!isAdmin) return toast("Seul l'administrateur peut créer ou modifier une tâche.", "error");
-  const t = id ? todoList.find((x) => x.id === id) : null;
+  const creation = id === null;
+  if (creation && !isDirecteur) return toast("Création réservée au directeur général.", "error");
+  if (!isAdmin) return toast("Modification réservée aux responsables.", "error");
+  const t = creation ? null : todoList.find((x) => x.id === id);
+  if (!creation && !t) return toast("Cette tâche est introuvable.", "error");
   const old = $("todoModal"); if (old) old.remove();
   const preTechs = t ? t.techs || [] : todoTech !== "ALL" ? [todoTech] : myTech ? [myTech] : [];
   const fld = "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", lbl = "block text-xs font-bold text-slate-600 mb-1";
@@ -2667,7 +2682,7 @@ function subscribePointage() {
   const days = monthDays(ptMonth);
   ptUnsub = onSnapshot(query(collection(db, "pointage"), where("date", ">=", days[0]), where("date", "<=", days[days.length - 1])), (snap) => {
     if (moisDemande !== ptMonth) return;
-    ptDocList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    ptDocList = snap.docs.map((d) => { const jour=d.data(); return {...jour,tech:nomEquipe(jour.tech),id:d.id}; });
     ptDocs = {}; ptDocList.forEach((d) => { ptDocs[`${d.date}__${d.tech}`] = d; });
     renderPointage();
   }, onListenError("pointage"));
@@ -2885,12 +2900,12 @@ function openDayModal(tech, ds) {
       if (unknown.size && !confirm(`Client absent du parc : ${[...unknown].join(", ")}.\n\nUne orthographe différente serait comptée comme un autre client (donc un déplacement). Enregistrer tel quel ?`)) return;
       b.disabled = true;
       try {
-        const ref = doc(db, "pointage", recurrenceId(ds, tech));
+        const ref = doc(db, "pointage", idJourTech(ds, tech));
         await confirmer(runTransaction(db, async tx => {
           const snap = await tx.get(ref);
           if (cleStable(snap.data()?.entrees ?? []) !== cleStable(ex?.entrees ?? []))
             throw new Error("Cette journée a changé. Fermez et rouvrez la saisie avant de continuer.");
-          tx.set(ref, { date: ds, tech, entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email });
+          tx.set(ref, { date: ds, tech:nomJour(snap,tech), entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email });
         }));
         toast(`Journée du ${fmtDate(ds)} enregistrée.`, "success");
         ov.remove();
@@ -2981,12 +2996,12 @@ async function fillTechAtelier(tech) {
   if (!confirm(`Remplir ${emptyDays.length} jour(s) ouvré(s) vide(s) de ${tech} en « ${HEURES_JOUR} h Atelier » pour ce mois ?\n\nLes jours déjà saisis, samedis, dimanches et jours fériés ne sont pas modifiés.`)) return;
   try {
     const count = await runTransaction(db, async tx => {
-      const jours = await Promise.all(emptyDays.map(d => tx.get(doc(db, "pointage", recurrenceId(d, tech)))));
+      const jours = await Promise.all(emptyDays.map(d => tx.get(doc(db, "pointage", idJourTech(d, tech)))));
       const feries = await Promise.all(emptyDays.map(d => tx.get(doc(db, "feries", d))));
       let n = 0;
       jours.forEach((jour, i) => {
         if (jour.data()?.entrees?.length || feries[i].exists()) return;
-        tx.set(jour.ref, { date: emptyDays[i], tech, entrees: [{ type: "atelier", heures: HEURES_JOUR }],
+        tx.set(jour.ref, { date: emptyDays[i], tech:nomJour(jour,tech), entrees: [{ type: "atelier", heures: HEURES_JOUR }],
           maj: serverTimestamp(), maj_par: currentUser.email });
         n++;
       });
@@ -3026,12 +3041,12 @@ function exportPointage() {
 // SYNCHRONISATION INTERVENTIONS (CURATIF / INSTALLATIONS / PRÉVENTIF CLÔTURÉ) -> PRÉSENCE
 // ---------------------------------------------------------------------
 function parseTechList(techStr) {
-  return String(techStr || "").split(",").map((s) => s.trim()).filter(Boolean)
+  return affectationEquipe(String(techStr || "")).split(",").map((s) => s.trim()).filter(Boolean)
     .map((n) => TECHS.find((t) => t.toLowerCase() === n.toLowerCase())).filter(Boolean);
 }
 
 async function syncPointageEntry({ date, tech, client, detail, affaire, heures, sourceId, preserveExistingHours = false, statut = "estime", interventionId = "", fisav = "" }) {
-  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === nomEquipe(String(tech || "").trim()).toLowerCase());
   if (!date || !matchedTech || !client || !sourceId) return false;
   const ym = String(date).slice(0, 7);
   if (ptClotures[ym]) {
@@ -3042,7 +3057,7 @@ async function syncPointageEntry({ date, tech, client, detail, affaire, heures, 
     toast("Hors-ligne : la présence sera à synchroniser au retour du réseau (bouton Synchro interv.).", "info");
     return false;
   }
-  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  const ref = doc(db, "pointage", idJourTech(date, matchedTech));
   try {
 
     const resultat = await runTransaction(db, async (tx) => {
@@ -3068,7 +3083,7 @@ async function syncPointageEntry({ date, tech, client, detail, affaire, heures, 
       if (idx >= 0) entrees[idx] = entry;
       else entrees.push(entry);
       verifierJour(entrees);
-      tx.set(ref, { date, tech: matchedTech, entrees, maj: serverTimestamp(), maj_par: currentUser.email });
+      tx.set(ref, { date, tech: nomJour(snap,matchedTech), entrees, maj: serverTimestamp(), maj_par: currentUser.email });
     });
     return resultat !== false;
   } catch (err) {
@@ -3079,10 +3094,10 @@ async function syncPointageEntry({ date, tech, client, detail, affaire, heures, 
 }
 
 async function removePointageSource(date, tech, sourceId) {
-  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === nomEquipe(String(tech || "").trim()).toLowerCase());
   if (!date || !matchedTech || !sourceId || !navigator.onLine) return;
   if (ptClotures[String(date).slice(0, 7)]) return;
-  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  const ref = doc(db, "pointage", idJourTech(date, matchedTech));
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -3090,7 +3105,7 @@ async function removePointageSource(date, tech, sourceId) {
       const prev = Array.isArray(snap.data().entrees) ? snap.data().entrees : [];
       const next = prev.filter((e) => e.sourceId !== sourceId);
       if (next.length === prev.length) return;
-      tx.set(ref, { date, tech: matchedTech, entrees: next, maj: serverTimestamp(), maj_par: currentUser.email });
+      tx.set(ref, { date, tech: nomJour(snap,matchedTech), entrees: next, maj: serverTimestamp(), maj_par: currentUser.email });
     });
   } catch (err) { console.error("removePointageSource:", err); }
 }
@@ -3099,7 +3114,7 @@ async function syncPassageToPointage(intv, passage) {
   if (!intv || !passage || !passage.date || !passage.tech) return false;
   const detail = intv.sousType === "Installation" ? `Installation · ${intv.machine}` : intv.machine;
   const hoursVal = enHeures(passage.qte, passage.unite);
-  const sourceId = "dossier_" + intv.id + "_" + recurrenceId(passage.date, passage.tech);
+  const sourceId = "dossier_" + intv.id + "_" + idJourTech(passage.date, passage.tech);
   return syncPointageEntry({ date: passage.date, tech: passage.tech, client: intv.client, detail, affaire: intv.affaire || "", heures: hoursVal, sourceId, preserveExistingHours: false, statut: "confirme", interventionId: intv.id });
 }
 
@@ -3384,11 +3399,11 @@ async function cloturerMois(etat, totaux, sommes) {
   const ym = etat.mois, days = monthDays(ym);
   const ref = doc(db, "clotures_pointage", ym);
   const journal = doc(collection(db, "journal_clotures"));
-  const jours = days.flatMap(d => TECHS.map(t => doc(db, "pointage", recurrenceId(d, t))));
+  const jours = days.flatMap(d => TECHS.map(t => doc(db, "pointage", idJourTech(d, t))));
   const feries = days.map(d => doc(db, "feries", d));
   const modifie = () => new Error("Le relevé a changé. Rouvrez-le et vérifiez les données.");
   if (ptMonth !== ym || cleStable(etatMois(ym, days)) !== cleStable(etat)) throw modifie();
-  if (ptDocList.some(x => !TECHS.includes(x.tech) || x.id !== recurrenceId(x.date,x.tech)))
+  if (ptDocList.some(x => !TECHS.includes(x.tech) || x.id !== idJourTech(x.date,x.tech)))
     throw new Error("Identifiant de pointage non reconnu. Vérifiez les journées avant de clôturer.");
   etat.jours.filter(Boolean).forEach(verifierJour);
   await runTransaction(db, async tx => {
@@ -3770,14 +3785,14 @@ async function deplacer68(x,date,technicien){
  const id=recurrenceId(x.client,x.machine,date,x.type);
  await runTransaction(db,async tx=>{
   const ref=doc(db,'interventions',x.id),snap=await tx.get(ref),old=snap.data();
-  if(!old||old.multiJours||!['Planifié','En retard'].includes(old.statut)||old.date!==x.date||old.technicien!==x.technicien||old.client!==x.client||old.machine!==x.machine||old.type!==x.type)throw Error("Intervention modifiée ou déjà commencée. Actualisez le planning.");
+  if(!old||old.multiJours||!['Planifié','En retard'].includes(old.statut)||old.date!==x.date||affectationEquipe(old.technicien)!==affectationEquipe(x.technicien)||old.client!==x.client||old.machine!==x.machine||old.type!==x.type)throw Error("Intervention modifiée ou déjà commencée. Actualisez le planning.");
   const target=x.date===date?ref:doc(db,'interventions',id);
   if(target!==ref && (await tx.get(target)).exists())throw Error("Une intervention existe déjà pour cette date.");
   for(const month of new Set([old.date.slice(0,7),date.slice(0,7)])){
     const verrou=(await tx.get(doc(db,'clotures_pointage',month))).data();
     if(verrou)throw Error("Mois clôturé.");
   }
-  const points=await Promise.all(TECHS.map(t=>tx.get(doc(db,'pointage',recurrenceId(old.date,t)))));
+  const points=await Promise.all(TECHS.map(t=>tx.get(doc(db,'pointage',idJourTech(old.date,t)))));
   if(old.fichePointage || points.some(p=>(p.data()?.entrees||[]).some(e=>e.interventionId===x.id||e.sourceId==='cur_'+x.id||(old.sourcePointage&&e.sourceId===old.sourcePointage))))throw Error("Cette intervention est déjà pointée. Vérifiez la présence avant de la modifier.");
   const changes={date,technicien,statut:"Planifié",replanifieLe:serverTimestamp()};
   if(old.sourcePointage?.startsWith("cur_parc_"))changes.sourcePointage="cur_parc_"+recurrenceId(x.client,date);
@@ -3814,7 +3829,7 @@ function initialiser68(){
  ui.onclick=e=>{if(e.target===ui)ui.close()};
  function equipe(names=[]){
   const first=document.querySelector('input[name="tech"]');
-  for(const n of Array.isArray(names)?names:[]){
+  for(const n of Array.isArray(names)?names.map(nomEquipe):[]){
    if(!nomTech68(n)||TECHS.includes(n)||!first)continue;
    TECHS.push(n);
    const row=first.closest("label").cloneNode(true);
@@ -3946,7 +3961,7 @@ function initialiser68(){
   for(const b of document.querySelectorAll('.sv-stat,.sv-tab,.sv-period'))b.setAttribute('aria-pressed',String(b.classList.contains('chosen')));
  }
  function shellSAV(){
-  const userTitle=isAdmin?'Responsable SAV':isClient?myClientName:myTech||profil.nom||'Technicien';
+  const userTitle=isAdmin?titreInterne:isClient?myClientName:myTech||profil.nom||'Technicien';
   const tablet=matchMedia('(min-width:768px) and (max-width:1060px)');
   const compact=()=>tablet.matches?ls.get('navTablet')!=='0':ls.get('navCompact')==='1';
   const aside=document.querySelector('body>aside');
@@ -4134,7 +4149,7 @@ function initialiser68(){
  navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.a2==='notifications')document.querySelector('[data-p="bell"]').click()});
  function profile(){
   const alerts=ls.get(pref("alert"))==="oui";
-  drawer("Mon profil",'<h3>'+esc(profil.nom||myClientName||currentUser.email)+'</h3><div class="a-muted">'+esc(currentUser.email)+' · '+(isAdmin?"Responsable SAV":isClient?"Client":"Technicien")+'</div><div class="a-choices">'+call('theme','Mode '+(document.body.classList.contains("nuit68")?'clair':'sombre'))+(isStaff?call('notify',alerts?'Désactiver les alertes de cet appareil':'Activer les alertes de cet appareil')+(cloud68?call('devices','Retirer mes appareils des alertes à distance'):'')+call('erase','Effacer mon brouillon local'):'')+(isAdmin?call('params','Équipe et paramètres'):'')+call("exit","Se déconnecter","","a-red")+'</div>');
+  drawer("Mon profil",'<h3>'+esc(profil.nom||myClientName||currentUser.email)+'</h3><div class="a-muted">'+esc(currentUser.email)+' · '+(isAdmin?titreInterne:isClient?"Client":"Technicien")+'</div><div class="a-choices">'+call('theme','Mode '+(document.body.classList.contains("nuit68")?'clair':'sombre'))+(isStaff?call('notify',alerts?'Désactiver les alertes de cet appareil':'Activer les alertes de cet appareil')+(cloud68?call('devices','Retirer mes appareils des alertes à distance'):'')+call('erase','Effacer mon brouillon local'):'')+(isAdmin?call('params','Équipe et paramètres'):'')+call("exit","Se déconnecter","","a-red")+'</div>');
  }
  function lookup(){
   drawer("Recherche",'<input id="seek68" class="a-input" type="search" placeholder="Client, machine, technicien…" aria-label="Rechercher"><div id="found68"></div>');
