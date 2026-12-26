@@ -74,7 +74,7 @@ service cloud.firestore {
           || (d.statut == 'Terminé' && d.debut68 == 0
             && champs.hasOnly(['debut68','duree68','statut','finSav','suite_a_planifier'])
             && compteCourant(d.finSav)
-            && d.suite_a_planifier == (resource.data.get('frequence','Ponctuel') != 'Ponctuel' && resource.data.get('frequence','') != '')));
+            && d.suite_a_planifier == (resource.data.get('frequence','') in ['Mensuel','Trimestriel','Semestriel','Annuel'])));
       }
       function archiveAvecFiche() {
         let d = request.resource.data;

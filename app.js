@@ -198,7 +198,7 @@ const CLIENT_VIEWS = ["dashboard", "planning", "parc", "historique"];
 function applyRoleUI() {
   if (!isAdmin) {
     document.querySelectorAll('[data-act="zone-new"],#addInterventionBtn,#btnSubmit,#btnDeleteEvent').forEach(b=>{b.hidden=true;b.disabled=true;b.classList.add("hidden")});
-    ["formAddClient", "formAddHypertherm"].forEach((id) => { const f = $(id); if (f && f.parentElement) f.parentElement.classList.add("hidden"); });
+    $("formAddClient")?.parentElement?.classList.add("hidden");
     const ptAdminActions = document.querySelectorAll('[data-act="pt-holiday-btn"], [data-act="pt-sync"], [data-act="pt-compta"], [data-act="pt-unlock"], [data-act="pt-fill-atelier"]');
     ptAdminActions.forEach((el) => el.classList.add("hidden"));
   }
@@ -227,7 +227,6 @@ let knownIds = new Set();
 let clientsCache = [];
 let parcClientsDB = {};
 let kitsDB = {};
-let hyperthermDB = [];
 let groupedInterventionsGlobal = {};
 let tempKitPieces = [];
 let fullCalendarInstance = null;
@@ -344,11 +343,10 @@ onSnapshot(clientsQuery, (snapshot) => {
 }, onListenError("clients"));
 
 function renderClientSelects() {
-  const formSel = $("formClient"), htSel = $("htClient"), calSel = $("calendarClientFilter");
+  const formSel = $("formClient"), calSel = $("calendarClientFilter");
   const prevForm = formSel ? formSel.value : "";
   const opts = clientsCache.map((c) => `<option value="${esc(c.nom)}">${esc(c.nom)}</option>`).join("");
   if (formSel) { formSel.innerHTML = '<option value="" disabled selected>Sélectionner...</option>' + opts; if (parcClientsDB[prevForm]) formSel.value = prevForm; }
-  if (htSel) htSel.innerHTML = '<option value="" disabled selected>Client...</option>' + opts;
   if (calSel) { calSel.innerHTML = '<option value="ALL">Tous les clients</option>' + opts; calSel.value = parcClientsDB[currentClientFilter] ? currentClientFilter : "ALL"; }
 }
 
@@ -400,7 +398,6 @@ function syncMachinesDropdown(clientSelectId, machineSelectId, allowAll) {
   });
 }
 syncMachinesDropdown("formClient", "formMachine", true);
-syncMachinesDropdown("htClient", "htMachine", false);
 
 async function safe(fn, okMsg) {
   try { await fn(); if (okMsg) toast(okMsg, "success"); }
@@ -435,7 +432,7 @@ const supprimerMachineParc = (docId, nom) => {
   return safe(() => updateDoc(doc(db, "clients", docId), upd));
 };
 
-// Renommer / compléter une machine : met à jour aussi nomenclatures, interventions et suivi Hypertherm.
+// Renommer / compléter une machine : met à jour aussi nomenclatures et interventions.
 // L'historique des fiches déjà imprimées n'est volontairement pas modifié.
 async function renameMachine(docId, oldLabel, data) {
   if(!isAdmin)return;
@@ -455,7 +452,7 @@ async function renameMachine(docId, oldLabel, data) {
       }
     }];
     if (changed) {
-      for (const col of ["kits", "interventions", "hypertherm"]) {
+      for (const col of ["kits", "interventions"]) {
         const snap = await getDocs(query(collection(db, col), where("client", "==", cl.nom), where("machine", "==", oldLabel)));
         snap.forEach((d) => ops.push({ ref: d.ref, data: { machine: info.label } }));
       }
@@ -477,7 +474,7 @@ function openMachineEditor(docId, oldLabel) {
   const inputCls = "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm";
   const ov = document.createElement("div");
   ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[80] px-4";
-  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-3"><h3 class="text-lg font-bold text-slate-800">Modifier la machine</h3><p class="text-xs text-slate-500">Les interventions, nomenclatures et le suivi Hypertherm de cette machine sont mis à jour automatiquement. Les fiches déjà imprimées ne changent pas.</p><input name="type" value="${esc(info.type)}" placeholder="Type (ex : HPR 260)" required class="${inputCls}"><input name="repere" value="${esc(info.repere)}" placeholder="Repère (ex : Atelier A)" class="${inputCls}"><input name="serie" value="${esc(info.serie)}" placeholder="N° de série" class="${inputCls}"><div class="flex gap-2 pt-2"><button type="button" data-cancel class="flex-1 py-2 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button type="submit" class="flex-1 py-2 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer</button></div></form>`;
+  ov.innerHTML = `<form class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-3"><h3 class="text-lg font-bold text-slate-800">Modifier la machine</h3><p class="text-xs text-slate-500">Les interventions et les nomenclatures de cette machine sont mis à jour automatiquement. Les fiches déjà imprimées ne changent pas.</p><input name="type" value="${esc(info.type)}" placeholder="Type (ex : HPR 260)" required class="${inputCls}"><input name="repere" value="${esc(info.repere)}" placeholder="Repère (ex : Atelier A)" class="${inputCls}"><input name="serie" value="${esc(info.serie)}" placeholder="N° de série" class="${inputCls}"><div class="flex gap-2 pt-2"><button type="button" data-cancel class="flex-1 py-2 bg-slate-100 rounded-xl text-sm font-bold">Annuler</button><button type="submit" class="flex-1 py-2 bg-brand-500 text-white rounded-xl text-sm font-bold">Enregistrer</button></div></form>`;
   document.body.appendChild(ov);
   ov.querySelector("[data-cancel]").addEventListener("click", () => ov.remove());
   ov.querySelector("form").addEventListener("submit", async (e) => {
@@ -500,103 +497,6 @@ if ($("formAddClient")) {
     input.value = "";
   });
 }
-
-// ---------------------------------------------------------------------
-// HYPERTHERM (calcul des échéances)
-// ---------------------------------------------------------------------
-const HALF_YEAR = 182.5;
-
-function getHTRules(modele) {
-  const standard = modele === "HPR260" || modele === "MAXPRO200";
-  if (standard) {
-    return {
-      "6M": [{ ref: "027664", nom: "Filtre à air principal" }, { ref: "028872", nom: "Coolant (Liquide ref.)" }, { ref: "027665", nom: "Filtre liquide ref." }, { ref: "128879", nom: "Kit entretien torche Std" }],
-      "12M": [{ ref: "003149", nom: "Relais arc pilote" }, { ref: "003150", nom: "Contacteur principal" }, { ref: "220162", nom: "Corps de torche (Standard)" }],
-      "24M": [{ ref: "023274", nom: "Pompe à eau" }, { ref: "228292", nom: "Faisceaux de torche Std" }],
-      "36M": [{ ref: "027666", nom: "Ventilateurs" }, { ref: "027667", nom: "Moteur pompe" }]
-    };
-  }
-  return {
-    "6M": [{ ref: "027664", nom: "Filtre à air principal" }, { ref: "028872", nom: "Coolant 70/30" }, { ref: "027665", nom: "Filtre liquide ref." }, { ref: "428383", nom: "Kit d'entretien torche XD/XPR" }],
-    "12M": [{ ref: "003149", nom: "Relais arc pilote" }, { ref: "003150", nom: "Contacteur principal" }, { ref: "428144", nom: "Corps de torche XD/XPR" }],
-    "24M": [{ ref: "428384", nom: "Kit pompe à eau" }, { ref: "428385", nom: "Faisceaux de torche (Leads)" }],
-    "36M": [{ ref: "027666", nom: "Ventilateurs" }, { ref: "027667", nom: "Moteur hydraulique" }]
-  };
-}
-
-// Jalons tous les 6 mois d'usage effectif (corrigé : l'ancien calcul ne détectait jamais 12M/24M/36M)
-// n = index du semestre : n%6==0 -> 36M, n%4==0 -> 24M, n%2==0 -> 12M, sinon 6M
-function getNextHyperthermCycle(instDateStr, shifts, modele) {
-  const s = shifts || 1;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const instDate = parseLocal(instDateStr);
-  const rules = getHTRules(modele);
-
-  let n = 1;
-  if (instDate <= today) {
-    const ageDays = Math.floor((today - instDate) / 86400000);
-    n = Math.floor((ageDays * s) / HALF_YEAR) + 1;
-  }
-  let cycleType = "6M";
-  if (n % 6 === 0) cycleType = "36M"; else if (n % 4 === 0) cycleType = "24M"; else if (n % 2 === 0) cycleType = "12M";
-
-  const dateObj = new Date(instDate);
-  dateObj.setDate(dateObj.getDate() + Math.round((n * HALF_YEAR) / s));
-  return { cycleType, dateObj, parts: rules[cycleType] };
-}
-
-function purchaseText(data, cycleInfo) {
-  return `Demande PDR - Préventif Hypertherm A2CIM\nClient: ${data.client}\nMachine: ${data.machine} (${data.modele})\nIntervention: ${cycleInfo.cycleType}\n\nPièces à commander :\n` +
-    cycleInfo.parts.map((p) => `- [Réf: ${p.ref}] ${p.nom}`).join("\n") + "\n";
-}
-
-if (isStaff) {
-  onSnapshot(query(collection(db, "hypertherm")), (snapshot) => {
-    hyperthermDB = [];
-    snapshot.forEach((d) => hyperthermDB.push({ ...d.data(), id: d.id }));
-    hyperthermDB.sort((a, b) => String(a.dateInstallation).localeCompare(String(b.dateInstallation)));
-    renderHypertherm();
-  }, onListenError("hypertherm"));
-}
-
-function renderHypertherm() {
-  const container = $("hypertherm-container"); if (!container) return;
-  if (hyperthermDB.length === 0) { container.innerHTML = '<p class="text-slate-500 italic">Aucun générateur Hypertherm enregistré.</p>'; return; }
-  container.innerHTML = hyperthermDB.map((data) => {
-    const shifts = data.shifts || 1;
-    const cycleInfo = getNextHyperthermCycle(data.dateInstallation, shifts, data.modele);
-    const instStr = parseLocal(data.dateInstallation).toLocaleDateString("fr-FR");
-    const nextStr = cycleInfo.dateObj.toLocaleDateString("fr-FR");
-    const partsHTML = '<ul class="mt-3 space-y-2">' + cycleInfo.parts.map((p) =>
-      `<li class="flex justify-between items-center text-xs border-b border-amber-200/50 pb-1.5"><span class="text-slate-700 font-medium">${esc(p.nom)}</span><span class="font-mono font-bold text-amber-700 bg-amber-100/50 px-2 py-0.5 rounded border border-amber-200">Réf: ${esc(p.ref)}</span></li>`).join("") + "</ul>";
-    const delBtn = isAdmin ? `<button data-act="del-ht" data-id="${esc(data.id)}" class="absolute top-4 right-4 text-slate-300 hover:text-red-500"><i class="fa-solid fa-trash-can"></i></button>` : "";
-    return `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 relative overflow-hidden">${delBtn}<div class="flex items-center gap-3 mb-4"><div class="w-12 h-12 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-500 text-2xl shadow-inner"><i class="fa-solid fa-bolt"></i></div><div><h3 class="font-bold text-lg text-slate-800 uppercase">${esc(data.client)} <span class="text-slate-400 font-normal mx-1">|</span> ${esc(data.machine)}</h3><p class="text-sm text-slate-500 font-medium">${esc(data.modele)} &nbsp;&bull;&nbsp; <span class="text-slate-400">Installé le ${instStr} (${esc(shifts)} Poste${shifts > 1 ? "s" : ""})</span></p></div></div><div class="bg-amber-50/50 border border-amber-100 rounded-xl p-4 mt-2"><div class="flex items-center justify-between mb-3"><span class="text-xs font-bold uppercase tracking-wider text-slate-500">Prochaine Échéance : ${esc(cycleInfo.cycleType)}</span><span class="text-[10px] font-bold px-2 py-1 rounded uppercase tracking-wider bg-amber-100 text-amber-800"><i class="fa-solid fa-calendar-day mr-1"></i> ${nextStr}</span></div><div class="flex justify-between items-center mb-1"><p class="text-amber-900 font-bold text-xs uppercase tracking-wider"><i class="fa-solid fa-boxes-stacked mr-1 text-amber-500"></i> Liste d'achat</p><button data-act="copy-ht" data-id="${esc(data.id)}" class="text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-900 px-2 py-1.5 rounded-lg font-bold transition-colors shadow-sm"><i class="fa-solid fa-copy mr-1"></i> Copier</button></div>${partsHTML}</div></div>`;
-  }).join("");
-}
-
-if ($("formAddHypertherm")) {
-  $("formAddHypertherm").addEventListener("submit", async (e) => {
-    if(!isAdmin){e.preventDefault();return}
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"]'); const orig = btn.innerHTML;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>'; btn.disabled = true;
-    try {
-      const client = $("htClient").value, machine = $("htMachine").value, modele = $("htModel").value;
-      const dateInst = $("htDateInst").value, shifts = parseInt($("htShifts").value, 10) || 1;
-      if (!client || !machine) return toast("Sélectionnez un client et une machine.", "error");
-
-      await setDoc(doc(db, "hypertherm", recurrenceId("HT", client, machine)), { client, machine, modele, dateInstallation: dateInst, shifts, timestamp: serverTimestamp() });
-      const cycleInfo = getNextHyperthermCycle(dateInst, shifts, modele);
-      await createIntervention({ client, machine, date: localDateStr(cycleInfo.dateObj), type: "Préventif", technicien: "Équipe A2CIM", statut: "Planifié", frequence: "Hypertherm" });
-      await upsertKit(client, machine, cycleInfo.parts.map((p) => ({ ref: p.ref, nom: p.nom, qte: 1 })));
-
-      e.target.reset(); $("htMachine").innerHTML = '<option value="" disabled selected>Machine...</option>';
-      alert(`✅ ${modele} surveillé pour ${client}.\n\n📅 Prochaine révision calculée : ${cycleInfo.dateObj.toLocaleDateString("fr-FR")} (${cycleInfo.cycleType}).`);
-    } catch (err) { console.error(err); toast("Erreur : " + (err.code || err.message), "error"); }
-    finally { btn.innerHTML = orig; btn.disabled = false; }
-  });
-}
-const supprimerHypertherm = (id) => confirm("Arrêter la surveillance ?") && safe(() => deleteDoc(doc(db, "hypertherm", id)));
 
 // ---------------------------------------------------------------------
 // STATUTS & CALENDRIER
@@ -643,7 +543,7 @@ function updateCalendarEvents() {
     fullCalendarInstance.addEvent({
       id: data.id, editable:isAdmin && !data.multiJours && ["Planifié","En retard"].includes(data.statut), title: `${calIcon} ${data.client} - ${data.machine}${affTxt}`, start: data.date,
       backgroundColor: pro68?.color(data)||color, borderColor: color,
-      extendedProps: { client: data.client, statut: data.statut, frequence: data.frequence || "Ponctuel", type: data.type, machine: data.machine, technicien: data.technicien, multiJours: !!data.multiJours, affaire: data.affaire || "", sousType: data.sousType || "" }
+      extendedProps: { client: data.client, statut: data.statut, frequence: frequenceVisite(data), type: data.type, machine: data.machine, technicien: data.technicien, multiJours: !!data.multiJours, affaire: data.affaire || "", sousType: data.sousType || "" }
     });
   });
   preventifDates.forEach((d) => fullCalendarInstance.addEvent({ start: d, display: "background", backgroundColor: "#f1f5f9" }));
@@ -662,7 +562,7 @@ function ouvrirActionModal(eventOrId) {
   let id, props;
   if (typeof eventOrId === "string") {
     const i = allInterventions.find((x) => x.id === eventOrId); if (!i) return;
-    id = i.id; props = { client: i.client, machine: i.machine, statut: i.statut, frequence: i.frequence || "Ponctuel", type: i.type };
+    id = i.id; props = { client: i.client, machine: i.machine, statut: i.statut, frequence: frequenceVisite(i), type: i.type };
   } else {
     if (eventOrId.display === "background") return;
     id = eventOrId.id; props = eventOrId.extendedProps;
@@ -733,18 +633,17 @@ $("btnSetEnCours").addEventListener("click", async () => {
   fermerActionModal();
 });
 
+// Les anciennes visites spécifiques restent au calendrier sans reconduction.
+const moisParFrequence = { Mensuel: 1, Trimestriel: 3, Semestriel: 6, Annuel: 12 };
+function frequenceVisite(i) {
+  return Object.hasOwn(moisParFrequence, i.frequence) ? i.frequence : "Ponctuel";
+}
+
 async function planNextOccurrence(intv) {
   if(!isAdmin)return;
-  const freq = intv.frequence || "Ponctuel";
-  if (freq === "Hypertherm") {
-    const ht = hyperthermDB.find((h) => h.client === intv.client && h.machine === intv.machine);
-    if (!ht) throw Error("Complétez la configuration Hypertherm avant de planifier la suite.");
-    const cycleInfo = getNextHyperthermCycle(ht.dateInstallation, ht.shifts || 1, ht.modele);
-    await createIntervention({ client: intv.client, machine: intv.machine, date: localDateStr(cycleInfo.dateObj), type: "Préventif", technicien: "Équipe A2CIM", statut: "Planifié", frequence: "Hypertherm" });
-    await upsertKit(intv.client, intv.machine, cycleInfo.parts.map((p) => ({ ref: p.ref, nom: p.nom, qte: 1 })));
-  } else if (freq !== "Ponctuel") {
-    const months = { Mensuel: 1, Trimestriel: 3, Semestriel: 6, Annuel: 12 }[freq];
-    if (!months) return;
+  const freq = frequenceVisite(intv);
+  if (freq !== "Ponctuel") {
+    const months = moisParFrequence[freq];
     await createIntervention({ client: intv.client, machine: intv.machine, date: localDateStr(addMonths(parseLocal(intv.date), months)), type: intv.type, technicien: intv.technicien, statut: "Planifié", frequence: freq });
   }
 }
@@ -757,7 +656,7 @@ $("btnSetTermine").addEventListener("click", async () => {
   try {
     await minuter68(intv.id,"stop");
     if(isAdmin)await planNextOccurrence(intv);
-    else if(intv.frequence&&intv.frequence!=="Ponctuel")toast("Visite terminée. La prochaine visite est à planifier par le responsable.","info");
+    else if(frequenceVisite(intv)!=="Ponctuel")toast("Visite terminée. La prochaine visite est à planifier par le responsable.","info");
     await syncInterventionToPointage({ ...intv, statut: "Terminé" }, { preserveExistingHours: true });
   } catch (err) { console.error(err); toast("Erreur lors de la validation : " + (err.code || err.message), "error"); }
   finally { btn.innerHTML = orig; btn.disabled = false; fermerActionModal(); }
@@ -2007,7 +1906,7 @@ function zoneCard(i) {
   const cfg = late ? statusConfig["En retard"] : archived ? statusConfig["Archivé"] : (statusConfig[i.statut] || statusConfig["Planifié"]);
   const label = late ? "En retard" : archived ? "Clôturé" : done ? "À rédiger" : i.multiJours ? "Dossier ouvert" : i.statut;
   const date = i.date ? parseLocal(i.date).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "";
-  const freq = i.frequence && i.frequence !== "Ponctuel" ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">${esc(i.frequence)}</span>` : "";
+  const freq = frequenceVisite(i) !== "Ponctuel" ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">${esc(i.frequence)}</span>` : "";
   const bcls = "px-3 py-2 text-xs font-bold rounded-lg";
   let btn;
   if (archived) btn = (isAdmin && i.multiJours ? `<button data-act="dossier-restore" data-id="${esc(i.id)}" class="${bcls} bg-orange-500 hover:bg-orange-600 text-white mr-2"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "") + `<button data-act="zone-hist" data-client="${esc(i.client)}" class="${bcls} bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fa-solid fa-box-archive mr-1"></i> Voir les fiches</button>`;
@@ -3689,12 +3588,11 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const { act, client, machine, id, key, ref, nom } = el.dataset;
-  if(!isAdmin&&['zone-new','del-machine','edit-machine','del-client','del-ht','dossier-delete','dossier-restore','dossier-affaire','edit-affaire','admin-settings'].includes(act))return;
+  if(!isAdmin&&['zone-new','del-machine','edit-machine','del-client','dossier-delete','dossier-restore','dossier-affaire','edit-affaire','admin-settings'].includes(act))return;
   switch (act) {
     case "kit": return window.ouvrirModalKit(client, machine);
     case "del-machine": return supprimerMachineParc(id, machine);
     case "del-client": return supprimerClientParc(id);
-    case "del-ht": return supprimerHypertherm(id);
     case "group": return ouvrirModalGroupe(key);
     case "open-intv": window.fermerModalGroupe(); return ouvrirActionModal(id);
     case "fiche-globale": return redigerFicheGlobaleTerminee(key);
@@ -3748,11 +3646,6 @@ document.addEventListener("click", (e) => {
     case "del-piece":
       tempKitPieces = tempKitPieces.filter((p) => !(p.ref === ref && p.nom === nom));
       return afficherPiecesKitTemp();
-    case "copy-ht": {
-      const ht = hyperthermDB.find((h) => h.id === id); if (!ht) return;
-      const text = purchaseText(ht, getNextHyperthermCycle(ht.dateInstallation, ht.shifts || 1, ht.modele));
-      return navigator.clipboard.writeText(text).then(() => toast("Liste copiée !", "success")).catch(() => toast("Copie impossible.", "error"));
-    }
   }
 });
 
@@ -3809,7 +3702,7 @@ async function minuter68(id,op){
   const x=(await tx.get(ref)).data();
   if(!x||x.multiJours||!['En cours','Planifié','En retard'].includes(x.statut))throw Error("Cette intervention n’est plus disponible.");
   if(op==='pause'&&!x.debut68||op==='start'&&x.debut68)throw Error("Le chronomètre a déjà changé.");
-  const fin=op==='stop'?{finSav:acteurSav(),suite_a_planifier:!isAdmin&&!!x.frequence&&x.frequence!=='Ponctuel'}:{};
+  const fin=op==='stop'?{finSav:acteurSav(),suite_a_planifier:!isAdmin&&frequenceVisite(x)!=='Ponctuel'}:{};
   tx.update(ref,{...fin,statut:op==='stop'?'Terminé':'En cours',duree68:duree68(x),debut68:op==='start'?Date.now():0});
  });
 }
@@ -3871,7 +3764,7 @@ function initialiser68(){
  }
  const correctionsSav=()=>isAdmin?historiqueDB.filter(h=>h.modifie_le&&h.modifie_uid!==currentUser.uid).sort((a,b)=>b.modifie_le.seconds-a.modifie_le.seconds).slice(0,30):[];
  const nonLuesSav=()=>correctionsSav().filter(h=>h.modifie_le.seconds*1000+Math.floor((h.modifie_le.nanoseconds||0)/1e6)>Number(ls.get(pref('fichesLues'))||0));
- const suitesSav=()=>isAdmin?[...allInterventions,...archivedInterventions].filter(t=>t.suite_a_planifier===true):[];
+ const suitesSav=()=>isAdmin?[...allInterventions,...archivedInterventions].filter(t=>t.suite_a_planifier===true && frequenceVisite(t)!=="Ponctuel"):[];
  function badgeSav(){
   const nb=notices().length+nonLuesSav().length+suitesSav().length;
   $('alertsN').textContent=nb||'';

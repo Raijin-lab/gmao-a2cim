@@ -137,7 +137,6 @@
 <a title="Historique" aria-label="Historique" href="#" data-view="historique" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-History"></use></svg><span>Historique</span></a>
 <div class="sv-label">Ressources</div>
 <a title="Parc machines" aria-label="Parc machines" href="#" data-view="parc" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-Factory"></use></svg><span>Parc machines</span></a>
-<a title="Expertise HT" aria-label="Expertise HT" href="#" data-view="hypertherm" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-Bolt"></use></svg><span>Expertise HT</span></a>
 <a title="Pointage" aria-label="Pointage" href="#" data-view="pointage" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-UsersRound"></use></svg><span>Pointage</span></a>
 <a title="Documentation" aria-label="Documentation" href="#" data-view="docs" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-BookOpen"></use></svg><span>Documentation</span></a>
 </nav>
@@ -185,7 +184,7 @@
                 <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-calendar-check text-blue-500 mr-2"></i> Interventions préventives</h2>
-                        <div class="flex flex-wrap gap-2"><button type="button" data-act="goto" data-view="planning" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-xl"><i class="fa-solid fa-calendar-days mr-1"></i> Calendrier</button><button type="button" data-act="goto" data-view="hypertherm" class="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 text-sm font-bold rounded-xl"><i class="fa-solid fa-boxes-stacked mr-1"></i> Liste d'achat HT</button><button type="button" data-act="zone-new" data-type="Préventif" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouveau préventif</button></div>
+                        <div class="flex flex-wrap gap-2"><button type="button" data-act="goto" data-view="planning" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-xl"><i class="fa-solid fa-calendar-days mr-1"></i> Calendrier</button><button type="button" data-act="zone-new" data-type="Préventif" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouveau préventif</button></div>
                     </div>
                     <input type="search" id="preventif-search" placeholder="Rechercher : client, machine, technicien, N° d'affaire..." class="w-full mt-4 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500">
                 </header>
@@ -203,36 +202,6 @@
                 </header>
                 <div id="curatif-pills" class="flex gap-2 overflow-x-auto pb-2 mb-4 custom-scroll"></div>
                 <div id="curatif-container" class="pb-24"></div>
-            </div>
-
-            <div id="view-hypertherm" class="app-view hidden flex-col h-full w-full">
-                <header class="mb-6">
-                    <h2 class="text-2xl font-bold text-slate-800 flex items-center"><i class="fa-solid fa-fire-flame-curved text-amber-500 mr-3"></i> Centre d'Expertise Hypertherm</h2>
-                    <p class="text-slate-500 text-sm mt-1">Surveillance préventive automatisée des générateurs et synchronisation Calendrier.</p>
-                </header>
-                <div class="bg-amber-50 p-5 rounded-2xl shadow-sm border border-amber-200 mb-8">
-                    <form id="formAddHypertherm" class="grid grid-cols-1 md:grid-cols-6 gap-3">
-                        <div class="md:col-span-1"><select id="htClient" required class="w-full px-3 py-2 border border-amber-300 rounded-xl text-sm focus:ring-amber-500 bg-white"><option value="" disabled selected>Client...</option></select></div>
-                        <div class="md:col-span-1"><select id="htMachine" required class="w-full px-3 py-2 border border-amber-300 rounded-xl text-sm focus:ring-amber-500 bg-white"><option value="" disabled selected>Machine...</option></select></div>
-                        <div class="md:col-span-1">
-                            <select id="htModel" required class="w-full px-3 py-2 border border-amber-300 rounded-xl text-sm focus:ring-amber-500 bg-white">
-                                <option value="" disabled selected>Générateur...</option>
-                                <option value="XPR300">XPR 300</option>
-                                <option value="XPR170">XPR 170</option>
-                                <option value="HPR400XD">HPR 400 XD</option>
-                                <option value="HPR260XD">HPR 260 XD</option>
-                                <option value="HPR260" class="font-bold text-amber-700">HPR 260 (Standard)</option>
-                                <option value="MAXPRO200">MAXPRO 200</option>
-                            </select>
-                        </div>
-                        <div class="md:col-span-1" title="Date d'installation"><input type="date" id="htDateInst" required class="w-full px-3 py-2 border border-amber-300 rounded-xl text-sm focus:ring-amber-500 bg-white"></div>
-                        <div class="md:col-span-1" title="Cadence de production">
-                            <select id="htShifts" required class="w-full px-3 py-2 border border-amber-300 rounded-xl text-sm focus:ring-amber-500 bg-white"><option value="1">1 Poste (8h/j)</option><option value="2">2 Postes (16h/j)</option><option value="3">3 Postes (24h/j)</option></select>
-                        </div>
-                        <div class="md:col-span-1"><button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-2 rounded-xl transition-colors shadow-sm">Associer</button></div>
-                    </form>
-                </div>
-                <div id="hypertherm-container" class="grid grid-cols-1 gap-6 pb-12"></div>
             </div>
 
             <div id="view-parc" class="app-view hidden">
@@ -436,7 +405,6 @@
         <a href="#" data-view="preventif" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-calendar-check text-lg mb-1"></i><span class="text-[9px] font-medium">Préventif</span><span data-badge="preventif" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
         <a href="#" data-view="curatif" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-triangle-exclamation text-lg mb-1"></i><span class="text-[9px] font-medium">Curatif</span><span data-badge="curatif" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
         <a href="#" data-view="parc" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-industry text-lg mb-1"></i><span class="text-[9px] font-medium">Parc</span></a>
-        <a href="#" data-view="hypertherm" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-fire-flame-curved text-lg mb-1 text-amber-500"></i><span class="text-[9px] font-medium">HT</span></a>
         <a href="#" data-view="docs" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-book-open text-lg mb-1"></i><span class="text-[9px] font-medium">Docs</span></a>
         <a href="#" data-view="todo" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-list-check text-lg mb-1"></i><span class="text-[9px] font-medium">To-do</span><span data-badge="todo" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
         <a href="#" data-view="pointage" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-user-clock text-lg mb-1"></i><span class="text-[9px] font-medium">Présence</span></a>
@@ -472,6 +440,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <dialog id="p68"></dialog><script type="module" src="app.js?v=68.3.3"></script>
+    <dialog id="p68"></dialog><script type="module" src="app.js?v=68.3.4"></script>
 </body>
 </html>
