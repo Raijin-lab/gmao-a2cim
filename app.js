@@ -3,9 +3,12 @@
 // Prérequis : firebase-init.js, firestore.rules, nouveau #lockScreen dans index.html
 // =====================================================================
 import {
+  getDocFromServer, getDocsFromServer, startAfter, documentId, collectionGroup, Timestamp, waitForPendingWrites,
   collection, addDoc, setDoc, getDoc, deleteDoc, updateDoc, doc, onSnapshot, query, orderBy,
   serverTimestamp, arrayUnion, arrayRemove, writeBatch, limit, where, getDocs, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+import { COLLECTIONS, encoder, verifierExport } from "./sauvegarde.js";
+import { HEURES_JOUR, MAX_LIGNES, enHeures, recapTemps, verifierJour, prochainNumero, attendreConfirmation, cleStable } from "./metier.js";
 import { db, authReady, logout } from "./firebase-init.js";
 
 // ---------------------------------------------------------------------
@@ -19,46 +22,36 @@ const p2 = (n) => String(n).padStart(2, "0");
 const localDateStr = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const parseLocal = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const recurrenceId = (...parts) => parts.join("__").replace(/[^\w-]/g, "_");
+// Les anciens pointages et passages gardent leur clé pour ne pas dédoubler une journée.
+const ancienNomTech = "O. LAFNISHA", nomCorrigeTech = "O.LAFNICHA";
+const nomEquipe = n => typeof n === "string" && /^O\.\s*LAFNI(?:SH|CH)A$/i.test(n.trim()) ? nomCorrigeTech : n;
+const affectationEquipe = s => typeof s === "string" ? s.split(",").map(n => nomEquipe(n.trim())).join(", ") : s;
+const idJourTech = (date, tech) => recurrenceId(date, nomEquipe(tech) === nomCorrigeTech ? ancienNomTech : tech);
+const nomJour = (snap, tech) => snap.data()?.tech === ancienNomTech && tech === nomCorrigeTech ? ancienNomTech : tech;
+const passageEquipe = p => ({...p, tech:nomEquipe(p.tech)});
+const lignesEquipe = lignes => lignes?.map(t => ({...t,nom:nomEquipe(t.nom)}));
 const kitKey = (c, m) => `${c}||${m}`;
 const formatChantierLabel = (client, detail, affaire) => { const base = detail ? `${client} · ${detail}` : client; return affaire ? `${base} [Aff. ${affaire}]` : base; };
-function localAffaireMax(prefix) {
-  let maxN = 0;
-  const check = (val) => {
-    const s = String(val || "").trim().toUpperCase();
-    if (s.startsWith(prefix)) {
-      const n = parseInt(s.slice(prefix.length), 10);
-      if (!isNaN(n) && n > maxN) maxN = n;
-    }
-  };
-  allInterventions.forEach((x) => check(x.affaire));
-  archivedInterventions.forEach((x) => check(x.affaire));
-  historiqueDB.forEach((x) => check(x.numero_affaire));
-  return maxN;
-}
-
 async function allocateAutoAffaire(dateStr) {
+  if (!navigator.onLine) throw new Error("Connexion requise pour réserver un numéro automatique. Réessayez en ligne ou renseignez une affaire existante.");
   const d = dateStr ? parseLocal(dateStr) : new Date();
-  const yymm = `${String(d.getFullYear()).slice(-2)}${p2(d.getMonth() + 1)}`;
-  const prefix = `AFF-${yymm}-`;
-  const floorN = localAffaireMax(prefix);
-  if (!navigator.onLine) {
-    toast("Hors-ligne : N° d'affaire provisoire généré localement.", "info");
-    return prefix + String(floorN + 1).padStart(3, "0");
-  }
-  try {
-    const cRef = doc(db, "counters", `affaires_${yymm}`);
-    const nextSeq = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(cRef);
-      const cur = snap.exists() ? (Number(snap.data().seq) || 0) : 0;
-      const next = Math.max(cur, floorN) + 1;
-      tx.set(cRef, { seq: next, maj: serverTimestamp() }, { merge: true });
-      return next;
-    });
-    return prefix + String(nextSeq).padStart(3, "0");
-  } catch (err) {
-    console.error("allocateAutoAffaire:", err);
-    return prefix + String(floorN + 1).padStart(3, "0");
-  }
+  if (!Number.isFinite(d.getTime())) throw new Error("Date d’intervention invalide.");
+  const yymm = String(d.getFullYear()).slice(-2) + p2(d.getMonth() + 1);
+  const prefix = "AFF-" + yymm + "-";
+  // Inclut les références antérieures à la création du compteur et les saisies manuelles.
+  const refs = async (nom, champ) => {
+    const result = await getDocsFromServer(query(collection(db, nom), where(champ, ">=", prefix), where(champ, "<", prefix + ":")));
+    return result.docs.map(x => x.data()[champ]);
+  };
+  const [inter, fiches] = await Promise.all([refs("interventions", "affaire"), refs("historique_interventions", "numero_affaire")]);
+  const cRef = doc(db, "counters", "affaires_" + yymm);
+  const seq = await runTransaction(db, async tx => {
+    const snap = await tx.get(cRef);
+    const next = prochainNumero(prefix, [...inter, ...fiches], snap.exists() ? snap.data().seq : 0);
+    tx.set(cRef, { seq: next, maj: serverTimestamp() }, { merge: true });
+    return next;
+  });
+  return prefix + String(seq).padStart(3, "0");
 }
 const SPINNER = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>';
 
@@ -81,7 +74,7 @@ const onListenError = (label) => (err) => {
   console.error(label, err);
   toast(`Synchronisation impossible (${label}) : ${err.code || err.message}`, "error");
 };
-window.addEventListener("offline", () => toast("Hors-ligne : les modifications seront synchronisées au retour du réseau."));
+window.addEventListener("offline", () => toast("Hors ligne. Certaines opérations nécessitent une connexion. Attendez la confirmation de chaque enregistrement."));
 window.addEventListener("online", () => toast("Connexion rétablie.", "success"));
 
 // ---------------------------------------------------------------------
@@ -118,48 +111,94 @@ refreshInstallUI();
 // AUTHENTIFICATION & RÔLE
 // ---------------------------------------------------------------------
 const currentUser = await authReady;
-let userRole = "tech";
-let isAdmin = false;
-let isClient = false;
-let isStaff = true;
-let myTech = "";   // prénom du technicien connecté (champ facultatif « nom » du profil users)
-let myClientName = "";   // nom exact du client (champ « nom_client » si role === 'client')
-try {
-  const snap = await getDoc(doc(db, "users", currentUser.uid));
-  if (!snap.exists()) {
-    alert("Compte non autorisé : aucun profil n'a été créé pour cet utilisateur. Contactez l'administrateur.");
-    await logout();
-  } else {
-    const udata = snap.data();
-    userRole = udata.role || "tech";
-    myTech = String(udata.nom || "");
-    myClientName = String(udata.nom_client || "").trim();
-    isAdmin = userRole === "admin";
-    isClient = userRole === "client";
-    isStaff = !isClient;
-    if (isClient && !myClientName) {
-      alert("Profil client incomplet : le champ « nom_client » est manquant. Contactez A2CIM.");
+let pro68=null;
+// getDoc utilise le cache persistant Firestore quand le réseau est indisponible.
+async function profilActif() {
+  try {
+    const snap = await getDoc(doc(db, "users", currentUser.uid));
+    const profil = snap.data();
+    // Vérifier le rôle avant de charger une collection, y compris depuis le cache local.
+    if (!profil || !["admin", "tech"].includes(profil.role)) {
+      alert(profil?.role === "client"
+        ? "L’espace client est temporairement suspendu. Contactez le service après-vente A2CIM."
+        : "Profil absent ou incomplet. Contactez l’administrateur.");
       await logout();
+      throw new Error("Profil non valide");
     }
-    localStorage.setItem("gmao_role_" + currentUser.uid, userRole);
-    localStorage.setItem("gmao_client_" + currentUser.uid, myClientName);
+    return profil;
+  } catch (err) {
+    if (err.message !== "Profil non valide") alert("Profil indisponible. Reconnectez-vous au réseau puis rechargez la page.");
+    throw err;
   }
-} catch (err) {
-  // Hors-ligne : on reprend le dernier rôle connu (les règles Firestore restent le vrai verrou)
-  userRole = localStorage.getItem("gmao_role_" + currentUser.uid) || "tech";
-  myClientName = localStorage.getItem("gmao_client_" + currentUser.uid) || "";
-  isAdmin = userRole === "admin";
-  isClient = userRole === "client";
-  isStaff = !isClient;
+}
+const profil = await profilActif();
+const userRole = profil.role;
+const isAdmin = userRole === "admin", isClient = userRole === "client", isStaff = isAdmin || userRole === "tech";
+// La fonction de direction complète le rôle admin des versions précédentes.
+const isDirecteur = isAdmin && profil.fonction === "directeur";
+const titreInterne = isDirecteur ? "Directeur général" : "Responsable SAV";
+let myTech = String(profil.nom || "");
+const myClientName = String(profil.nom_client || "").trim();
+
+// Journal interne. Le rédacteur est le compte authentifié, jamais le nom saisi dans les heures.
+const auteurSav = String(profil.nom || currentUser.email || currentUser.uid);
+const acteurSav = () => ({uid:currentUser.uid,nom:auteurSav,le:serverTimestamp()});
+const peutCorrigerSav = h => !!h && (isAdmin || (isStaff && !!h.uid && h.uid===currentUser.uid));
+const auteurFicheSav = h => h.redacteur_nom || h.email || h.uid || "Compte non renseigné";
+const dateActionSav = v => {
+  const t=v?.seconds!=null?new Date(v.seconds*1000):new Date(v||'');
+  return Number.isFinite(t.getTime())?t.toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+};
+const ligneActionSav = (label,nom,date)=>'<div class="trace-line"><b>'+esc(label)+'</b><span>'+esc(nom||'Non renseigné')+'</span><small>'+esc(dateActionSav(date))+'</small></div>';
+const champsSav={numero_fisav:"N° FISAV",numero_affaire:"N° d’affaire",reference_intervention:"Référence",date_intervention:"Date de visite",date_tirage:"Tirage",date_validite:"Validité",client:"Client",machine:"Machine",forfait_ref:"Forfait",forfait_nom:"Libellé",forfait_diag:"Diagnostic",diagnostic:"Diagnostic",type_fiche:"Type",travaux_realises:"Travaux",techniciens_intervenants:"Équipe et heures",total_temps:"Durée",total_heures:"Durée",nb_deplacements:"Déplacements",kilometrage:"Kilométrage",pieces68:"Pièces jointes",photos68:"Photos",medias:"Photos ou signature"};
+function resumeTraceSav(h){
+  if(!isStaff)return '';
+  const c=h.clotureSav;
+  const tags=['Rédigée par '+esc(auteurFicheSav(h))];
+  if(c)tags.push('Clôturée par '+esc(c.nom));
+  else if(h.interventions_ids?.some(id=>archivedInterventions.some(x=>x.id===id)))tags.push('Clôture non renseignée');
+  const mod=h.modifie_par?'<span class="trace-changed">Modifiée par '+esc(h.modifie_nom||h.modifie_par)+' · '+esc(dateActionSav(h.modifie_le))+'</span>':'';
+  return '<div class="trace-brief"><span>'+tags.join(' · ')+'</span>'+mod+'</div>';
+}
+function suiviSav(h){
+  if(!isStaff||!h)return '';
+  const liees=(h.interventions_ids||[]).map(id=>[...allInterventions,...archivedInterventions].find(x=>x.id===id)).filter(Boolean);
+  const noms=[...new Set(liees.map(x=>x.technicien).filter(Boolean))].join(' / ');
+  const fin=liees.filter(x=>x.finSav).map(x=>ligneActionSav('Intervention terminée · '+x.machine,x.finSav.nom,x.finSav.le)).join('');
+  const c=h.clotureSav;
+  const corr=(Array.isArray(h.revisions)?h.revisions:[]).map(v=>{
+    const champs=[...new Set((v.champs||Object.keys(v.avant||{})).map(k=>champsSav[k]).filter(Boolean))];
+    return ligneActionSav('Correction',v.nom||v.par,v.date)+(champs.length?'<p class="trace-fields">'+esc(champs.join(' · '))+'</p>':'');
+  }).join('');
+  return '<div class="trace-details"><h3>'+esc(h.numero_fisav)+' · '+esc(h.client)+'</h3><p>'+esc(h.machine)+'</p>'+
+    (noms?ligneActionSav('Affectation',noms):'')+fin+ligneActionSav('Fiche rédigée',auteurFicheSav(h),h.timestamp_creation)+
+    (c?ligneActionSav('Fiche clôturée',c.nom,c.le):'<p class="trace-fields">'+(liees.some(x=>x.statut==='Archivé')?'Ancienne fiche · compte de clôture non enregistré.':'Aucune clôture enregistrée.')+'</p>')+
+    (corr||(h.modifie_par?ligneActionSav('Dernière correction',h.modifie_nom||h.modifie_par,h.modifie_le):''))+'</div>';
+}
+function cloturableSav(h){
+  if(!isStaff||h.clotureSav)return false;
+  if(!h.interventions_ids?.length)return h.natureSav==="libre";
+  return h.interventions_ids.every(id=>allInterventions.some(x=>x.id===id&&(x.statut==='Terminé'||x.multiJours)));
+}
+function cloreDepuisHistorique(h){
+  if(!h||!cloturableSav(h))return toast("Vérifiez l’état des interventions liées.","info");
+  if(h.natureSav==="libre"&&!h.interventions_ids?.length){
+    if(!confirm("Clôturer la fiche "+h.numero_fisav+" avec le compte "+auteurSav+" ?"))return;
+    return confirmer(runTransaction(db,async tx=>{
+      const ref=doc(db,"historique_interventions",h.id),snap=await tx.get(ref),d=snap.data();
+      if(!d||d.clotureSav||d.natureSav!=="libre"||d.interventions_ids?.length)throw Error("Fiche indisponible ou déjà clôturée.");
+      tx.update(ref,{clotureSav:acteurSav()});
+    })).then(()=>toast("Fiche clôturée par "+auteurSav+".","success"));
+  }
+  return archivePending(h.interventions_ids,h.id,true);
 }
 
 const CLIENT_VIEWS = ["dashboard", "planning", "parc", "historique"];
 
 function applyRoleUI() {
   if (!isAdmin) {
+    document.querySelectorAll('[data-act="zone-new"],#addInterventionBtn,#btnSubmit,#btnDeleteEvent').forEach(b=>{b.hidden=true;b.disabled=true;b.classList.add("hidden")});
     ["formAddClient", "formAddHypertherm"].forEach((id) => { const f = $(id); if (f && f.parentElement) f.parentElement.classList.add("hidden"); });
-    const btnNewTodo = document.querySelector('[data-act="todo-new"]');
-    if (btnNewTodo) btnNewTodo.classList.add("hidden");
     const ptAdminActions = document.querySelectorAll('[data-act="pt-holiday-btn"], [data-act="pt-sync"], [data-act="pt-compta"], [data-act="pt-unlock"], [data-act="pt-fill-atelier"]');
     ptAdminActions.forEach((el) => el.classList.add("hidden"));
   }
@@ -172,12 +211,8 @@ function applyRoleUI() {
     if ($("dashSub")) $("dashSub").textContent = "Suivi en temps réel de votre parc machines, planning préventif et fiches SAV.";
   }
   const aside = document.querySelector("aside");
-  const roleLabel = isAdmin ? "Admin" : isClient ? `Client · ${myClientName}` : "Technicien";
-  const info = `<div class="text-xs text-blue-200 mb-2 truncate">${esc(currentUser.email)} · ${esc(roleLabel)}</div>`;
-  const adminSettingsBtn = isAdmin ? `<button data-act="admin-settings" class="w-full text-left px-4 py-2 text-sm text-blue-200 hover:bg-brand-800 rounded-xl mb-1"><i class="fa-solid fa-sliders mr-2"></i>Paramètres & Backup</button>` : "";
-  if (aside) {
-    aside.insertAdjacentHTML("beforeend", `<div class="p-4 border-t border-brand-800">${info}${adminSettingsBtn}<button data-install class="w-full text-left px-4 py-2 text-sm text-amber-300 hover:bg-brand-800 rounded-xl mb-1"><i class="fa-solid fa-download mr-2"></i>Installer l'application</button><button data-act="logout" class="w-full text-left px-4 py-2 text-sm text-brand-100 hover:bg-brand-800 rounded-xl"><i class="fa-solid fa-right-from-bracket mr-2"></i>Déconnexion</button></div>`);
-  }
+  const mainSettings = isAdmin ? '<button data-act="admin-settings" title="Paramètres"><svg class="i-sav" aria-hidden="true"><use href="#sav-SlidersHorizontal"></use></svg><span>Paramètres</span></button>':'';
+  if(aside)aside.insertAdjacentHTML('beforeend','<div class="sv-sidefoot">'+mainSettings+'<button data-install title="Installer l’application"><svg class="i-sav" aria-hidden="true"><use href="#sav-ArrowUpRight"></use></svg><span>Installer l’application</span></button><button data-act="logout" title="Déconnexion"><svg class="i-sav" aria-hidden="true"><use href="#sav-LogOut"></use></svg><span>Déconnexion</span></button></div>');
   const mobileHeader = document.querySelector("div.flex-1 > header");
   if (mobileHeader) mobileHeader.insertAdjacentHTML("beforeend", `<div class="flex items-center gap-4"><button data-install class="text-amber-300 text-sm" title="Installer l'application"><i class="fa-solid fa-download"></i></button><button data-act="logout" class="text-blue-200 text-sm"><i class="fa-solid fa-right-from-bracket"></i></button></div>`);
 }
@@ -204,10 +239,11 @@ let historiqueType = "ALL";
 let historiqueMonth = "";
 let historiqueClient = "";
 let archivedInterventions = [];
+let estEtapeSav=false;
 let currentFicheId = null;   // non nul = on modifie une fiche déjà enregistrée
 window.__pendingArchive = [];
-const withTimeout = (p, ms = 4000) => Promise.race([p, new Promise((res) => setTimeout(() => res("timeout"), ms))]);
-
+const confirmer = operation => attendreConfirmation(operation, () =>
+  toast("En attente de confirmation du serveur. Gardez cet onglet ouvert et vérifiez la connexion.", "info"));
 // ---------------------------------------------------------------------
 // ÉCRITURES SÛRES (anti-doublons)
 // ---------------------------------------------------------------------
@@ -216,9 +252,20 @@ function isDuplicate(c, m, d, t) {
 }
 
 async function createIntervention(data) {
+  if(!isAdmin)throw Error("Seul un responsable peut créer une intervention.");
   const id = recurrenceId(data.client, data.machine, data.date, data.type);
   if (knownIds.has(id) || isDuplicate(data.client, data.machine, data.date, data.type)) return false;
-  await setDoc(doc(db, "interventions", id), { ...data, timestamp: serverTimestamp() });
+  const ref = doc(db, "interventions", id);
+  if (navigator.onLine) {
+    const cree = await runTransaction(db, async tx => {
+      if ((await tx.get(ref)).exists()) return false;
+      tx.set(ref, { ...data, timestamp: serverTimestamp() });
+      return true;
+    });
+    if (!cree) return false;
+  } else {
+    await confirmer(setDoc(ref, { ...data, timestamp: serverTimestamp() }));
+  }
   knownIds.add(id);
   return true;
 }
@@ -237,6 +284,7 @@ if (isStaff) {
     kitsDB = {};
     snapshot.forEach((d) => { const x = d.data(); kitsDB[kitKey(x.client, x.machine)] = { id: d.id, pieces: x.pieces || [] }; });
     renderParc();
+  pro68?.scan();
   }, onListenError("kits"));
 }
 
@@ -292,6 +340,7 @@ onSnapshot(clientsQuery, (snapshot) => {
   });
   renderClientSelects();
   renderParc();
+  pro68?.scan();
 }, onListenError("clients"));
 
 function renderClientSelects() {
@@ -319,11 +368,12 @@ function renderParc() {
           const serieHTML = info && info.serie ? `<span class="block text-[10px] text-slate-400 font-normal">S/N ${esc(info.serie)}</span>` : "";
           const iconColor = kit && kit.pieces.length > 0 ? "text-brand-500" : "text-slate-300";
           const delBtn = isAdmin ? `<button data-act="edit-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-brand-500 px-1"><i class="fa-solid fa-pen"></i></button><button data-act="del-machine" data-id="${esc(cl.id)}" data-machine="${esc(m)}" class="text-slate-300 hover:text-red-500 px-1"><i class="fa-solid fa-xmark"></i></button>` : "";
+          const qrButton = '<button class="a-btn" data-p="machine" data-c="'+esc(cl.id)+'" data-m="'+esc(m)+'" aria-label="QR et historique"><i class="fa-solid fa-qrcode"></i> QR</button>';
           const kitBtn = isStaff ? `<button data-act="kit" data-client="${esc(cl.nom)}" data-machine="${esc(m)}" class="px-2 py-1 bg-white border border-slate-200 rounded hover:bg-slate-100"><i class="fa-solid fa-boxes-stacked ${iconColor}"></i></button>` : "";
           const itemCls = isClient
             ? "flex items-center justify-between bg-slate-50 px-4 py-3 rounded-xl border border-slate-200/80 shadow-sm"
             : "flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg mb-2 border border-slate-100";
-          return `<div class="${itemCls}"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-brand-500 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0">${kitBtn}${delBtn}</div></div>`;
+          return `<div class="${itemCls}"><span class="text-sm text-slate-700 font-medium truncate flex-1"><i class="fa-solid fa-microchip text-brand-500 mr-2"></i>${esc(m)}${serieHTML}</span><div class="flex items-center space-x-2 shrink-0">${qrButton}${kitBtn}${delBtn}</div></div>`;
         }).join("");
     const delClient = isAdmin ? `<button data-act="del-client" data-id="${esc(cl.id)}" class="absolute top-4 right-4 text-slate-300 hover:text-red-500"><i class="fa-solid fa-trash-can"></i></button>` : "";
     const addForm = isAdmin ? `<form data-machine-form="${esc(cl.id)}" class="mt-auto space-y-2 border-t border-slate-100 pt-3"><input type="text" name="type" placeholder="Type (ex : HPR 260)" required class="w-full px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><div class="flex gap-2"><input type="text" name="repere" placeholder="Repère (ex : Atelier A)" class="flex-1 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"><input type="text" name="serie" placeholder="N° série" class="w-1/3 min-w-0 px-3 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-brand-500"></div><button type="submit" class="w-full bg-slate-800 text-white py-1.5 rounded-lg text-sm hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Ajouter la machine</button></form>` : "";
@@ -363,6 +413,7 @@ function machineLabel({ type, repere, serie }) {
 const DUP_MSG = (label) => `« ${label} » existe déjà chez ce client. Ajoutez un repère (ex : Atelier A, Ligne 2) ou un N° de série pour les distinguer.`;
 
 async function ajouterMachineParc(docId, data) {
+  if(!isAdmin)return;
   const cl = clientsCache.find((c) => c.id === docId); if (!cl) return false;
   const info = { type: data.type.trim(), repere: data.repere.trim(), serie: data.serie.trim() };
   if (!info.type) { toast("Le type de machine est obligatoire.", "error"); return false; }
@@ -387,6 +438,7 @@ const supprimerMachineParc = (docId, nom) => {
 // Renommer / compléter une machine : met à jour aussi nomenclatures, interventions et suivi Hypertherm.
 // L'historique des fiches déjà imprimées n'est volontairement pas modifié.
 async function renameMachine(docId, oldLabel, data) {
+  if(!isAdmin)return;
   const cl = clientsCache.find((c) => c.id === docId); if (!cl) return false;
   if (!navigator.onLine) { toast("Connexion requise pour modifier une machine.", "error"); return false; }
   const info = { type: data.type.trim(), repere: data.repere.trim(), serie: data.serie.trim() };
@@ -419,6 +471,7 @@ async function renameMachine(docId, oldLabel, data) {
 }
 
 function openMachineEditor(docId, oldLabel) {
+  if(!isAdmin)return;
   const cl = clientsCache.find((c) => c.id === docId); if (!cl) return;
   const info = cl.machinesInfo.find((i) => i.label === oldLabel) || { type: oldLabel, repere: "", serie: "" };
   const inputCls = "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm";
@@ -439,6 +492,7 @@ const supprimerClientParc = (docId) => confirm("Attention : supprimer ce client 
 
 if ($("formAddClient")) {
   $("formAddClient").addEventListener("submit", async (e) => {
+    if(!isAdmin){e.preventDefault();return}
     e.preventDefault();
     const input = $("newClientName"); const nom = input.value.trim(); if (!nom) return;
     if (parcClientsDB[nom]) return toast("Ce client existe déjà.", "error");
@@ -522,6 +576,7 @@ function renderHypertherm() {
 
 if ($("formAddHypertherm")) {
   $("formAddHypertherm").addEventListener("submit", async (e) => {
+    if(!isAdmin){e.preventDefault();return}
     e.preventDefault();
     const btn = e.target.querySelector('button[type="submit"]'); const orig = btn.innerHTML;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>'; btn.disabled = true;
@@ -561,10 +616,10 @@ function initCalendar() {
   const mobile = window.innerWidth < 768;
   fullCalendarInstance = new FullCalendar.Calendar(el, {
     initialView: mobile ? "listMonth" : "dayGridMonth", locale: "fr", weekNumbers: true, weekText: "S",
-    dayMaxEvents: 2, moreLinkClick: "listDay",
+    editable:isAdmin, eventDurationEditable:false, eventDrop:info=>pro68?.move(info),dayMaxEvents: 2, moreLinkClick: "listDay",
     headerToolbar: { left: "prev,next today", center: "title", right: mobile ? "" : "dayGridMonth,listDay" },
     buttonText: { today: "Aujourd'hui", month: "Mois", list: "Jour" }, height: "100%", events: [],
-    eventClick: (info) => (info.event.extendedProps && info.event.extendedProps.multiJours ? openDossier(info.event.id) : ouvrirActionModal(info.event)),
+    eventClick: (info) => (isClient ? pro68?.readOnly(info.event.id) : info.event.extendedProps && info.event.extendedProps.multiJours ? openDossier(info.event.id) : ouvrirActionModal(info.event)),
     dateClick: (info) => fullCalendarInstance.changeView("listDay", info.dateStr)
   });
   fullCalendarInstance.render();
@@ -576,6 +631,7 @@ function updateCalendarEvents() {
   const todayStr = localDateStr();
   const preventifDates = new Set();
   allInterventions.forEach((data) => {
+    if(pro68 && !pro68.filter(data))return;
     if (currentClientFilter !== "ALL" && data.client !== currentClientFilter) return;
     if (currentTypeFilter !== "ALL" && data.type !== currentTypeFilter) return;
     let color = statusConfig[data.statut]?.color || "#3b82f6";
@@ -585,8 +641,8 @@ function updateCalendarEvents() {
     const calIcon = data.sousType === "Installation" ? "🏗️" : data.multiJours ? "📂" : data.type === "Curatif" ? "🚨" : "🔧";
     const affTxt = !isClient && data.affaire ? ` [Aff. ${data.affaire}]` : "";
     fullCalendarInstance.addEvent({
-      id: data.id, title: `${calIcon} ${data.client} - ${data.machine}${affTxt}`, start: data.date,
-      backgroundColor: color, borderColor: color,
+      id: data.id, editable:isAdmin && !data.multiJours && ["Planifié","En retard"].includes(data.statut), title: `${calIcon} ${data.client} - ${data.machine}${affTxt}`, start: data.date,
+      backgroundColor: pro68?.color(data)||color, borderColor: color,
       extendedProps: { client: data.client, statut: data.statut, frequence: data.frequence || "Ponctuel", type: data.type, machine: data.machine, technicien: data.technicien, multiJours: !!data.multiJours, affaire: data.affaire || "", sousType: data.sousType || "" }
     });
   });
@@ -625,7 +681,7 @@ function ouvrirActionModal(eventOrId) {
   $("btnSetEnCours").style.display = isStaff && props.statut === "Planifié" ? "block" : "none";
   $("btnSetTermine").style.display = isStaff && props.statut !== "Terminé" ? "block" : "none";
   $("deleteOptionsDiv").style.display = isAdmin ? "block" : "none";
-  if ($("btnEditActionAffaire")) $("btnEditActionAffaire").style.display = isStaff ? "inline-block" : "none";
+  if ($("btnEditActionAffaire")) $("btnEditActionAffaire").style.display = isAdmin ? "inline-block" : "none";
 
   const kit = kitsDB[kitKey(props.client, props.machine)];
   const ul = $("actionModalPDRList");
@@ -633,6 +689,7 @@ function ouvrirActionModal(eventOrId) {
     ul.innerHTML = kit.pieces.map((p) => `<li><span class="font-black bg-white text-brand-700 px-2 py-0.5 rounded mr-2 border border-brand-100">${esc(p.qte)}x</span> [${esc(p.ref)}] ${esc(p.nom)}</li>`).join("");
     $("actionModalPDR").classList.remove("hidden");
   } else { ul.innerHTML = ""; $("actionModalPDR").classList.add("hidden"); }
+  pro68?.action(exact);
   actionModal.classList.remove("hidden"); actionModal.classList.add("flex");
 }
 function fermerActionModal() { actionModal.classList.add("hidden"); actionModal.classList.remove("flex"); }
@@ -644,6 +701,7 @@ if ($("btnEditActionAffaire")) $("btnEditActionAffaire").addEventListener("click
   editAnyAffaire(id);
 });
 $("btnDeleteEvent").addEventListener("click", async () => {
+  if(!isAdmin)return;
   if (!confirm("Supprimer l'intervention pour cette machine uniquement ?")) return;
   const id = $("actionEventId").value;
   const intv = allInterventions.find((x) => x.id === id);
@@ -670,15 +728,17 @@ $("btnDeleteEvent").addEventListener("click", async () => {
   fermerActionModal();
 });
 $("btnSetEnCours").addEventListener("click", async () => {
-  await safe(() => updateDoc(doc(db, "interventions", $("actionEventId").value), { statut: "En cours" }));
+  if(pro68) await pro68.start($("actionEventId").value);
+  else await safe(() => updateDoc(doc(db, "interventions", $("actionEventId").value), { statut: "En cours" }));
   fermerActionModal();
 });
 
 async function planNextOccurrence(intv) {
+  if(!isAdmin)return;
   const freq = intv.frequence || "Ponctuel";
   if (freq === "Hypertherm") {
     const ht = hyperthermDB.find((h) => h.client === intv.client && h.machine === intv.machine);
-    if (!ht) return;
+    if (!ht) throw Error("Complétez la configuration Hypertherm avant de planifier la suite.");
     const cycleInfo = getNextHyperthermCycle(ht.dateInstallation, ht.shifts || 1, ht.modele);
     await createIntervention({ client: intv.client, machine: intv.machine, date: localDateStr(cycleInfo.dateObj), type: "Préventif", technicien: "Équipe A2CIM", statut: "Planifié", frequence: "Hypertherm" });
     await upsertKit(intv.client, intv.machine, cycleInfo.parts.map((p) => ({ ref: p.ref, nom: p.nom, qte: 1 })));
@@ -695,8 +755,9 @@ $("btnSetTermine").addEventListener("click", async () => {
   if (!intv || intv.statut === "Terminé") { fermerActionModal(); return; }
   btn.innerHTML = SPINNER + "Validation..."; btn.disabled = true;
   try {
-    await updateDoc(doc(db, "interventions", intv.id), { statut: "Terminé" });
-    await planNextOccurrence(intv);
+    await minuter68(intv.id,"stop");
+    if(isAdmin)await planNextOccurrence(intv);
+    else if(intv.frequence&&intv.frequence!=="Ponctuel")toast("Visite terminée. La prochaine visite est à planifier par le responsable.","info");
     await syncInterventionToPointage({ ...intv, statut: "Terminé" }, { preserveExistingHours: true });
   } catch (err) { console.error(err); toast("Erreur lors de la validation : " + (err.code || err.message), "error"); }
   finally { btn.innerHTML = orig; btn.disabled = false; fermerActionModal(); }
@@ -706,7 +767,7 @@ $("btnSetTermine").addEventListener("click", async () => {
 // TABLEAU DE BORD (GROUPÉ, 3 COLONNES)
 // ---------------------------------------------------------------------
 const interventionsQuery = isClient ? query(collection(db, "interventions"), where("client", "==", myClientName)) : query(collection(db, "interventions"), orderBy("date", "asc"));
-onSnapshot(interventionsQuery, (snapshot) => {
+onSnapshot(interventionsQuery, ...(window.Atelier?[{includeMetadataChanges:true}]:[]), (snapshot) => {
   const urgent = $("urgent-tasks-container"), upcoming = $("upcoming-tasks-container"), completed = $("completed-tasks-container");
   let urgentHTML = "", upcomingHTML = "", completedHTML = "";
   allInterventions = []; archivedInterventions = []; knownIds = new Set(); groupedInterventionsGlobal = {};
@@ -716,6 +777,7 @@ onSnapshot(interventionsQuery, (snapshot) => {
   const docsSorted = snapshot.docs.map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }));
   if (isClient) docsSorted.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
   docsSorted.forEach((data) => {
+    data.technicien = affectationEquipe(data.technicien);
     knownIds.add(data.id);
     if (data.statut === "Archivé") { archivedInterventions.push(data); return; }
     allInterventions.push(data);
@@ -762,6 +824,7 @@ onSnapshot(interventionsQuery, (snapshot) => {
   renderZones();
   updateBadges();
   applyDossierSummaries();
+  pro68?.refresh(snapshot);
 }, onListenError("interventions"));
 
 function ouvrirModalGroupe(groupKey) {
@@ -770,7 +833,7 @@ function ouvrirModalGroupe(groupKey) {
   $("groupModalSub").textContent = `${g.dateAffichee} | ${g.type}`;
   let html = '<div class="space-y-2 mb-4">' + g.machines.map((m) => {
     const affTag = !isClient && m.affaire ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 ml-1">Aff. ${esc(m.affaire)}</span>` : "";
-    const affBtn = isStaff ? `<button type="button" data-act="edit-affaire" data-id="${esc(m.id)}" title="${m.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold shrink-0"><i class="fa-solid fa-briefcase"></i></button>` : "";
+    const affBtn = isAdmin ? `<button type="button" data-act="edit-affaire" data-id="${esc(m.id)}" title="${m.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold shrink-0"><i class="fa-solid fa-briefcase"></i></button>` : "";
     return m.statut === "Terminé"
       ? `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg bg-green-50"><div class="min-w-0"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-green-600 mt-1 font-bold"><i class="fa-solid fa-check mr-1"></i> Achevé par ${esc(m.technicien)}</p></div>${affBtn}</div>`
       : `<div class="flex justify-between items-center gap-2 p-3 border border-slate-100 rounded-lg hover:bg-slate-50 transition-colors"><div data-act="open-intv" data-id="${esc(m.id)}" class="flex-1 min-w-0 cursor-pointer"><p class="font-bold text-slate-800">${esc(m.machine)}${affTag}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-user-gear mr-1"></i> ${esc(m.technicien)}</p></div><div class="flex items-center gap-2 shrink-0">${affBtn}<button type="button" data-act="open-intv" data-id="${esc(m.id)}" class="text-slate-300 hover:text-slate-600 px-1"><i class="fa-solid fa-chevron-right"></i></button></div></div>`;
@@ -785,7 +848,18 @@ window.fermerModalGroupe = function () { $("groupModal").classList.add("hidden")
 
 // Préparation de la fiche : l'archivage n'a lieu qu'APRÈS l'impression (voir prepareAndPrint)
 function redigerFicheGlobaleTerminee(groupKey) {
-  const g = groupedInterventionsGlobal[groupKey]; if (!g) return;
+  const g = groupedInterventionsGlobal[groupKey];
+  if (!g || !g.machines.length || g.machines.some(m => m.statut !== "Terminé")) return;
+  if (g.machines.length === 1) return zoneFiche(g.machines[0].id);
+  if (historiqueDB.some(h => !h.clotureSav && g.machines.some(m => h.interventions_ids?.includes(m.id)))) {
+    return toast("Une intervention de ce groupe possède déjà une fiche. Consultez l’historique ou sélectionnez une seule intervention.", "info");
+  }
+  preparerFicheTerminee(g);
+}
+
+// La fiche individuelle et le regroupement explicite utilisent le même modèle de tirage.
+function preparerFicheTerminee(g) {
+  const unique = g.machines.length === 1 ? g.machines[0] : null;
   const allParts = {}; const machinesList = []; const allTechs = new Set();
   g.machines.forEach((m) => {
     machinesList.push(m.machine);
@@ -797,36 +871,38 @@ function redigerFicheGlobaleTerminee(groupKey) {
     });
   });
   window.__pendingArchive = g.machines.map((m) => m.id);
+  pro68?.media();
   setEditMode(null);
 
   $("input_fisav").value = ""; $("input_reference").value = ""; $("input_deplacements").value = "";
   if ($("input_kilometrage")) $("input_kilometrage").value = "";
   if ($("input_affaire")) $("input_affaire").value = g.affaire || (g.machines.find((m) => m.affaire) || {}).affaire || "";
   $("input_client").value = g.client;
-  $("input_machine").value = `${g.machines.length} machine(s) (Voir détail)`;
-  $("input_date").value = localDateStr();
+  $("input_machine").value = unique ? unique.machine : `${g.machines.length} machines (voir détail)`;
+  $("input_date").value = g.machines[0]?.date || localDateStr();
   if ($("input_date_validite")) $("input_date_validite").value = localDateStr();
 
   if (g.type === "Préventif") {
-    $("input_forfait_ref").value = "PREV"; $("input_forfait_nom").value = "SAV-Préventif"; $("input_forfait_diag").value = "Maintenance Préventive Parc";
-    let t = `Dans le cadre du contrat de maintenance préventive A2CIM, une intervention a été réalisée sur un parc de ${g.machines.length} équipement(s).\n\n`;
-    t += `Machines concernées :\n- ${machinesList.join("\n- ")}\n\n`;
-    t += "📌 CONTRÔLES EFFECTUÉS SUR CHAQUE MACHINE :\n- Nettoyage et dépoussiérage intégral de la source et console.\n- Vérification des tensions, des sécurités et connectiques.\n- Contrôle des pressions et purge des circuits.\n";
+    $("input_forfait_ref").value = "PREV"; $("input_forfait_nom").value = "SAV-Préventif"; $("input_forfait_diag").value = unique ? "Maintenance préventive" : "Maintenance Préventive Parc";
+    let t = unique ? "" : `Dans le cadre du contrat de maintenance préventive A2CIM, une intervention a été réalisée sur un parc de ${g.machines.length} équipement(s).\n\n`;
+    if (!unique) t += `Machines concernées :\n- ${machinesList.join("\n- ")}\n\n`;
+    t += (unique ? "CONTRÔLES EFFECTUÉS" : "📌 CONTRÔLES EFFECTUÉS SUR CHAQUE MACHINE") + " :\n- Nettoyage et dépoussiérage intégral de la source et console.\n- Vérification des tensions, des sécurités et connectiques.\n- Contrôle des pressions et purge des circuits.\n";
     const keys = Object.keys(allParts);
     if (keys.length > 0) {
-      t += "\n⚙️ REMPLACEMENT GLOBAL DES CONSOMMABLES (Cumul du parc) :\n";
+      t += unique ? "\nREMPLACEMENT DES CONSOMMABLES :\n" : "\n⚙️ REMPLACEMENT GLOBAL DES CONSOMMABLES (Cumul du parc) :\n";
       keys.forEach((ref) => { t += `✓ ${allParts[ref].qte}x ${allParts[ref].nom} (Réf: ${ref})\n`; });
     }
-    t += "\n✅ Résultat : Ensemble des équipements remis en production.";
+    t += unique ? "\nRésultat : " : "\n✅ Résultat : Ensemble des équipements remis en production.";
     $("input_travaux").value = t;
   } else if (g.sousType === "Installation") {
     $("input_forfait_ref").value = "INSTALL"; $("input_forfait_nom").value = "SAV-Installation"; $("input_forfait_diag").value = "Installation et mise en service";
-    $("input_travaux").value = `Installation machine(s) : ${machinesList.join(", ")}\n\nDétail des travaux : `;
+    $("input_travaux").value = unique ? "Détail des travaux : " : `Installation machine(s) : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   } else {
-    $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = "Intervention Curative Multi-machines";
-    $("input_travaux").value = `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
+    $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage"; $("input_forfait_diag").value = unique ? "Intervention curative" : "Intervention curative multi-machines";
+    $("input_travaux").value = unique ? "Détail des travaux : " : `Machines concernées : ${machinesList.join(", ")}\n\nDétail des travaux : `;
   }
-  $("fiche-tech-list").innerHTML = [...allTechs].filter((t) => t && t !== "?").map(techRowHTML).join("");
+  const noms = [...allTechs].filter(t => TECHS.includes(t.toUpperCase()));
+  $("fiche-tech-list").innerHTML = noms.map(nom => techRowHTML(nom)).join("") || techRowHTML();
   fermerModalGroupe();
   showView("fiches");
 }
@@ -835,7 +911,7 @@ function redigerFicheGlobaleTerminee(groupKey) {
 // AJOUT D'INTERVENTION
 // ---------------------------------------------------------------------
 const addModal = $("addInterventionModal");
-const openAddModal = () => { addModal.classList.remove("hidden"); addModal.classList.add("flex"); };
+const openAddModal = () => { if(!isAdmin)return; addModal.classList.remove("hidden"); addModal.classList.add("flex"); };
 const closeAddModal = () => { addModal.classList.add("hidden"); addModal.classList.remove("flex"); };
 if ($("addInterventionBtn")) $("addInterventionBtn").addEventListener("click", openAddModal);
 if ($("closeModalBtn")) $("closeModalBtn").addEventListener("click", closeAddModal);
@@ -868,6 +944,7 @@ if ($("formSousType")) $("formSousType").addEventListener("change", () => {
 if ($("addInterventionForm")) {
   $("addInterventionForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if(!isAdmin)return;
     const btn = $("btnSubmit"); const orig = btn.innerHTML;
     const checked = document.querySelectorAll('input[name="tech"]:checked');
     if (checked.length === 0) return toast("Veuillez sélectionner au moins un technicien.", "error");
@@ -876,7 +953,8 @@ if ($("addInterventionForm")) {
     const type = $("formType").value, frequence = $("formFrequence").value;
     const typedAffaire = ($("formAffaire") ? $("formAffaire").value : "").trim();
     const sousType = type === "Curatif" && $("formSousType") ? $("formSousType").value : "";
-    const heuresCur = type === "Curatif" && $("formHeures") ? (parseFloat($("formHeures").value) || HEURES_JOUR) : HEURES_JOUR;
+    const heuresCur = type === "Curatif" && $("formHeures") ? Number($("formHeures").value) : HEURES_JOUR;
+    if (type === "Curatif" && !(heuresCur > 0 && heuresCur <= 24)) return toast("Saisissez une durée comprise entre 0 et 24 h, supérieure à zéro.", "error");
     if (!client || !machine || !date) return toast("Client, machine et date sont obligatoires.", "error");
 
     btn.innerHTML = SPINNER + "Création..."; btn.disabled = true;
@@ -898,11 +976,20 @@ if ($("addInterventionForm")) {
           const id = recurrenceId(client, m, date, type);
           if (knownIds.has(id) || isDuplicate(client, m, date, type)) { doublons++; continue; }
           const rec = { client, machine: m, date, ...base };
+          if (type === "Curatif") rec.sourcePointage = "cur_parc_" + recurrenceId(client, date);
           batch.set(doc(db, "interventions", id), { ...rec, timestamp: serverTimestamp() });
           createdList.push({ ...rec, id });
           ajouts++;
         }
-        if (ajouts > 0) await batch.commit();
+        if (ajouts > 0) {
+          if (!navigator.onLine) await confirmer(batch.commit());
+          else await confirmer(runTransaction(db, async tx => {
+            const refs = createdList.map(x => doc(db, "interventions", x.id));
+            const etat = await Promise.all(refs.map(ref => tx.get(ref)));
+            if (etat.some(s => s.exists())) throw new Error("Une intervention a été ajoutée entre-temps. Vérifiez le planning puis réessayez.");
+            createdList.forEach(({ id, ...data }, i) => tx.set(refs[i], { ...data, timestamp:serverTimestamp() }));
+          }));
+        }
         if (type === "Curatif" && createdList.length > 0 && !isFuture) {
           for (const tech of parseTechList(technicien)) {
             await syncPointageEntry({ date, tech, client, detail: `Curatif (${createdList.length} mach.)`, affaire, heures: heuresCur, sourceId: "cur_parc_" + recurrenceId(client, date), statut: "estime", interventionId: createdList[0].id });
@@ -936,15 +1023,17 @@ const viewsWithAddBtn = ["dashboard", "planning", "curatif", "preventif"];
 
 function showView(target) {
   if (isClient && !CLIENT_VIEWS.includes(target)) return;
+  pro68?.view(target);
   if (!$(`view-${target}`)) return;
   appViews.forEach((v) => v.classList.add("hidden"));
   $(`view-${target}`).classList.remove("hidden");
   if (target === "planning" && fullCalendarInstance) setTimeout(() => fullCalendarInstance.render(), 100);
   if (target === "docs" && isStaff) loadDocs();
+  if (target === "historique" && isStaff) chargerHistorique();
   if (target === "todo" && isStaff) renderTodo();
   if (target === "pointage" && isStaff) loadPointage();
   if (addBtn) {
-    if (isStaff && viewsWithAddBtn.includes(target)) { addBtn.classList.remove("opacity-0", "pointer-events-none"); addBtn.classList.add("opacity-100"); }
+    if (isAdmin && viewsWithAddBtn.includes(target)) { addBtn.classList.remove("opacity-0", "pointer-events-none"); addBtn.classList.add("opacity-100"); }
     else { addBtn.classList.remove("opacity-100"); addBtn.classList.add("opacity-0", "pointer-events-none"); }
   }
   navLinks.forEach((l) => { l.classList.remove("bg-brand-800", "text-white"); l.classList.add("text-slate-400"); });
@@ -956,8 +1045,8 @@ navLinks.forEach((link) => link.addEventListener("click", (e) => { e.preventDefa
 // FICHE D'INTERVENTION (SAISIE, OCR, IMPRESSION)
 // ---------------------------------------------------------------------
 function techRowHTML(name = "", qty = 1, unit = "Heure(s)") {
-  const list = typeof TECHS !== "undefined" && TECHS.length ? TECHS : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
-  const cleanName = String(name || "").trim();
+  const list = typeof TECHS !== "undefined" && TECHS.length ? TECHS : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O.LAFNICHA", "ZOUHAIR"];
+  const cleanName = nomEquipe(String(name || "").trim());
   const matched = list.find((t) => t.toLowerCase() === cleanName.toLowerCase()) || cleanName;
   const opts = ['<option value="">— Technicien —</option>']
     .concat(list.map((t) => `<option value="${esc(t)}"${matched === t ? " selected" : ""}>${esc(t)}</option>`));
@@ -1003,35 +1092,140 @@ window.sendWhatsApp = function () {
   window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
 };
 
-async function archivePending() {
-  const ids = window.__pendingArchive || [];
-  if (ids.length === 0) return;
-  if (!confirm(`La fiche a bien été imprimée / enregistrée ?\n\nArchiver les ${ids.length} intervention(s) du tableau de bord ?`)) return;
+// Pour une fiche simple, le statut et les heures sont validés ensemble.
+// Une même fiche couvrant plusieurs machines produit une seule ligne par technicien.
+async function archivePending(ids, ficheId, depuisHistorique=false) {
+  if(!isStaff||!ids.length)return;
+  const h=historiqueDB.find(x=>x.id===ficheId);
+  const demande=depuisHistorique?"Clôturer la fiche "+(h?.numero_fisav||"")+" et archiver les interventions liées ?":"La fiche a bien été imprimée ou enregistrée ?\n\nClôturer la fiche et archiver "+(ids.length===1?"cette intervention":"ces "+ids.length+" interventions")+" ?";
+  if(!confirm(demande+"\nCompte de clôture · "+auteurSav))return;
   try {
-    const toArchive = ids.map((id) => allInterventions.find((x) => x.id === id)).filter(Boolean);
-    const batch = writeBatch(db);
-    ids.forEach((id) => batch.update(doc(db, "interventions", id), { statut: "Archivé" }));
-    await batch.commit();
-    window.__pendingArchive = [];
-    // Synchronise les heures exactes de la fiche imprimée vers Présence (préventif clôturé ou curatif simple)
-    const fp = window.__lastPrintedFiche;
-    if (fp && toArchive.length > 0 && !toArchive.some((x) => x.multiJours)) {
-      const first = toArchive[0];
-      const isPrev = first.type === "Préventif";
-      const sourceId = isPrev ? "prev_" + recurrenceId(first.client, first.date) : "cur_" + first.id;
-      const detail = toArchive.length > 1 ? `${first.type} (${toArchive.length} mach.)` : (first.sousType === "Installation" ? `Installation · ${first.machine}` : first.machine);
-      for (const t of fp.techs || []) {
-        const matched = TECHS.find((n) => n.toLowerCase() === String(t.nom || "").toLowerCase());
-        if (!matched) continue;
-        const h = t.unite === "Jour(s)" ? (Number(t.quantite) || 1) * HEURES_JOUR : (Number(t.quantite) || HEURES_JOUR);
-        await syncPointageEntry({ date: first.date, tech: matched, client: first.client, detail, affaire: fp.affaire || first.affaire || "", heures: h, sourceId, preserveExistingHours: false, statut: "confirme", interventionId: first.id, fisav: fp.fisav || "" });
+    await confirmer(runTransaction(db, async tx => {
+      const ficheRef=doc(db,"historique_interventions",ficheId);
+      const saved=(await tx.get(ficheRef)).data();
+      if(!saved||saved.clotureSav||cleStable(saved.interventions_ids)!==cleStable(ids))throw Error("Fiche indisponible, modifiée ou déjà clôturée.");
+      const fp={client:saved.client,date:saved.date_intervention,techs:saved.techniciens_intervenants,affaire:saved.numero_affaire,fisav:saved.numero_fisav};
+      const refs = ids.map(id => doc(db, "interventions", id));
+      const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
+      const liste = snapshots.map(s => {
+        if (!s.exists() || s.data().statut === "Archivé") throw new Error("Intervention absente ou déjà archivée.");
+        return { ...s.data(), id: s.id };
+      });
+      const first = liste[0];
+      if (liste.some(x => x.date !== first.date || x.client !== fp.client || x.type !== first.type))
+        throw new Error("La fiche et les interventions ne correspondent plus. Vérifiez le client et la date.");
+      if (first.multiJours) {
+        tx.update(ficheRef,{clotureSav:acteurSav()});
+        tx.update(refs[0], { statut: "Archivé", fichePointage:ficheId });
+        return;
+      }
+      if(liste.some(i=>i.statut!=="Terminé"))throw Error("Terminez d’abord les interventions liées.");
+      if (fp.date !== first.date) throw new Error("Date différente de l’intervention. Corrigez la date avant d’archiver.");
+      const { parTech } = recapTemps(lignesEquipe(fp.techs));
+      if (!parTech.size || [...parTech.keys()].some(n => !TECHS.includes(n)))
+        throw new Error("Vérifiez les techniciens de la fiche.");
+      const detail = ids.length > 1 ? first.type + " (" + ids.length + " mach.)" :
+        (first.sousType === "Installation" ? "Installation · " : "") + first.machine;
+      const sourceId = "fiche_" + ficheId;
+      const sources = new Set(liste.flatMap(i => [i.sourcePointage, "cur_" + i.id]).filter(Boolean));
+      sources.add((first.type === "Préventif" ? "prev_" : "cur_parc_") + recurrenceId(first.client, first.date));
+      const techs = [...new Set([...parTech.keys(), ...liste.flatMap(x => parseTechList(x.technicien))])];
+      const jours = await Promise.all(techs.map(t => tx.get(doc(db, "pointage", idJourTech(first.date, t)))));
+      const affaire = fp.affaire || first.affaire || "";
+      jours.forEach((jour, i) => {
+        const tech = techs[i];
+        const avant = jour.data()?.entrees || [];
+        const entrees = avant.filter(e => {
+          if (e.sourceId === sourceId) return false;
+          if (!sources.has(e.sourceId) || (e.interventionId && !ids.includes(e.interventionId))) return true;
+          if (e.statut === "confirme" && (e.fisav || !parTech.has(tech)))
+            throw new Error("Un pointage confirmé existe déjà pour " + tech + ". Vérifiez la journée.");
+          return false;
+        });
+        if (parTech.has(tech)) entrees.push({
+          type: "chantier", client: first.client, detail, affaire, chantier: formatChantierLabel(first.client, detail, affaire),
+          heures: parTech.get(tech), sourceId, statut: "confirme", interventionId: first.id, fisav: fp.fisav
+        });
+        else if (avant.length === entrees.length) return;
+        verifierJour(entrees);
+        tx.set(jour.ref, { date: first.date, tech:nomJour(jour,tech), entrees, maj: serverTimestamp(), maj_par: currentUser.email });
+      });
+      tx.update(ficheRef,{clotureSav:acteurSav()});
+      refs.forEach(ref => tx.update(ref, { statut: "Archivé", sourcePointage: sourceId, fichePointage: ficheId }));
+    }));
+    if (currentFicheId === ficheId) window.__pendingArchive = [];
+    const actualisee=await getDoc(doc(db,"historique_interventions",ficheId));
+    if(actualisee.exists())fusionHistorique([actualisee]);
+    toast("Fiche clôturée par "+auteurSav+" · Archivage confirmé.","success");
+  } catch (err) {
+    console.error(err);
+    toast("Fiche enregistrée, archivage suspendu. Vérifiez le pointage et la clôture du mois. " + (err.code || err.message), "error");
+  }
+}
+
+// Une correction de durée ne doit pas laisser les anciens totaux sur une fiche V67 pointée.
+async function corrigerFiche(ref, changements, annexes=null) {
+  return runTransaction(db, async tx => {
+    let imagesModifiees=annexes;
+    const original = await tx.get(ref);
+    if (!original.exists()) throw new Error("Fiche introuvable.");
+    const avant = original.data();
+    if(!peutCorrigerSav(avant))throw Error("Seuls le rédacteur et le responsable peuvent corriger cette fiche.");
+    const champs=Object.keys(changements).filter(k=>cleStable(changements[k])!==cleStable(avant[k]));
+    if(annexes){
+      const prev=await tx.get(doc(db,"pieces_sav",ref.id));
+      if(cleStable(prev.data()||{})===cleStable(annexes))imagesModifiees=null;
+      else champs.push('medias');
+    }
+    if(!champs.length)return false;
+    const apres = { ...avant, ...changements };
+    const champsLies = ["techniciens_intervenants", "date_intervention", "client", "numero_fisav", "numero_affaire"];
+    const modifie = champsLies.some(k => cleStable(avant[k]) !== cleStable(apres[k]));
+    const ids = Array.isArray(avant.interventions_ids) ? avant.interventions_ids : [];
+    if (modifie && ids.length) {
+      const documents = await Promise.all(ids.map(id => tx.get(doc(db,"interventions",id))));
+      const lies = documents.filter(d => !d.data()?.multiJours && d.data()?.fichePointage === original.id);
+      if (lies.length) {
+        if (apres.client !== avant.client || apres.date_intervention !== avant.date_intervention)
+          throw new Error("Conservez le client et la date de la fiche déjà pointée.");
+        const heures = recapTemps(lignesEquipe(apres.techniciens_intervenants)).parTech;
+        if (!heures.size || [...heures.keys()].some(n => !TECHS.includes(n)))
+          throw new Error("Technicien absent ou inconnu.");
+        const date = avant.date_intervention, client = avant.client;
+        const jours = await Promise.all(TECHS.map(t => tx.get(doc(db,"pointage",idJourTech(date,t)))));
+        const sourceId = "fiche_" + original.id;
+        const modele = jours.flatMap(d => d.data()?.entrees || []).find(e => e.sourceId === sourceId);
+        if (!modele) throw new Error("Pointage lié introuvable. Vérifiez la journée.");
+        const affaire = apres.numero_affaire || "";
+        const changementTemps = cleStable(avant.techniciens_intervenants) !== cleStable(apres.techniciens_intervenants);
+        jours.forEach((jour,i) => {
+          const tech = TECHS[i], lignes = jour.data()?.entrees || [];
+          const ancienne = lignes.find(e => e.sourceId === sourceId);
+          if (!ancienne && (!changementTemps || !heures.has(tech))) return;
+          const entrees = lignes.filter(e => e.sourceId !== sourceId);
+          if (!changementTemps || heures.has(tech)) {
+            const base = ancienne || modele;
+            entrees.push({ ...base, affaire, chantier:formatChantierLabel(client,base.detail,affaire),
+              fisav:apres.numero_fisav, heures:changementTemps ? heures.get(tech) : base.heures });
+          }
+          verifierJour(entrees);
+          tx.set(jour.ref,{date,tech:nomJour(jour,tech),entrees,maj:serverTimestamp(),maj_par:currentUser.email});
+        });
+        if (apres.numero_affaire !== avant.numero_affaire) lies.forEach(d => tx.update(d.ref,{affaire}));
       }
     }
-    toast("Interventions archivées et présence synchronisée.", "success");
-  } catch (err) { console.error(err); toast("Archivage échoué : " + (err.code || err.message), "error"); }
+    if(imagesModifiees)tx.set(doc(db,"pieces_sav",ref.id),imagesModifiees);
+    const revision = Object.fromEntries(champs.filter(k=>k!=="medias").map(k => [k, avant[k] ?? null]));
+    tx.update(ref,{ ...changements, modifie_le:serverTimestamp(), modifie_par:currentUser.email,modifie_nom:auteurSav,modifie_uid:currentUser.uid,
+      revisions:arrayUnion({ date:new Date().toISOString(), par:currentUser.email, nom:auteurSav, uid:currentUser.uid, champs, avant:revision }) });
+    return true;
+  });
 }
 
 window.prepareAndPrint = async function () {
+  if(pro68?.pending())return alert("Attendez la fin du chargement des pièces.");
+  if(pro68 && !navigator.onLine)return alert("Revenez en ligne avant de valider la fiche. Le brouillon reste sur cet appareil.");
+  const annexes=pro68?.capture();
   const fisavRaw = $("input_fisav").value.trim(), clientRaw = $("input_client").value.trim();
   const machineRaw = $("input_machine").value.trim(), dateRaw = $("input_date").value;
   const missing = [];
@@ -1039,17 +1233,40 @@ window.prepareAndPrint = async function () {
   if (!machineRaw) missing.push("Machine"); if (!dateRaw) missing.push("Date d'intervention");
   if (missing.length > 0) return alert("Veuillez remplir :\n- " + missing.join("\n- "));
 
+  const techniciens = [...document.querySelectorAll(".tech-row")].map(row => ({
+    nom: row.querySelector(".tech-name").value.trim().toUpperCase(),
+    quantite: Number(row.querySelector(".tech-qty-val").value),
+    unite: row.querySelector(".tech-qty-unit").value
+  })).filter(t => t.nom);
+  let temps;
+  try {
+    temps = recapTemps(techniciens);
+    const liees = allInterventions.filter(x => window.__pendingArchive.includes(x.id));
+    if (liees.length !== window.__pendingArchive.length) throw new Error("Intervention déjà archivée ou introuvable. Rouvrez la fiche.");
+    if (liees.length === 1 && String(liees[0].machine || "").trim() !== machineRaw)
+      throw new Error("Machine différente de l’intervention. Vérifiez la machine sélectionnée avant de valider.");
+    if (liees.some(x => x.client !== clientRaw)) throw new Error("Client différent de celui de l’intervention.");
+    if (liees.length && !liees.some(x => x.multiJours)) {
+      if ([...temps.parTech.keys()].some(t => !TECHS.includes(t))) throw new Error("Sélectionnez un technicien de l’équipe.");
+      if (liees.some(x => x.date !== dateRaw)) throw new Error("La date de la fiche doit correspondre à celle de l’intervention.");
+      if (!techniciens.length) throw new Error("Ajoutez un technicien pour le pointage de cette intervention.");
+      if ([...temps.parTech.values()].some(h => h > 24)) throw new Error("Plus de 24 h pour un technicien. Vérifiez la fiche.");
+    }
+  } catch (err) { return toast(err.message, "error"); }
+  const nbEntier = id => Number($(id)?.value || 0);
+  const nbDepl = nbEntier("input_deplacements"), kmVal = nbEntier("input_kilometrage");
+  if (![nbDepl, kmVal].every(v => Number.isSafeInteger(v) && v >= 0)) return toast("Déplacements et kilomètres : indiquez des entiers positifs ou zéro.", "error");
   const btn = $("btn-generate-main");
+  if (btn.disabled) return;
   const resetBtn = () => { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-print mr-2"></i> Sauvegarder & Imprimer le PDF'; };
   btn.disabled = true; btn.innerHTML = SPINNER + "Préparation PDF...";
 
-  const fmt = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`; };
-  const fmtFull = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
   const reference = $("input_reference").value;
   let affaireRaw = ($("input_affaire") ? $("input_affaire").value : "").trim();
   const refForfaitPre = $("input_forfait_ref") ? $("input_forfait_ref").value : "DEPAN";
   if (!affaireRaw && refForfaitPre !== "PREV") {
-    affaireRaw = await allocateAutoAffaire(dateRaw);
+    try { affaireRaw = await allocateAutoAffaire(dateRaw); }
+    catch (err) { resetBtn(); return toast("Réservation impossible : " + (err.code || err.message), "error"); }
     if ($("input_affaire")) $("input_affaire").value = affaireRaw;
   }
   const dateTirage = $("input_date_tirage").value, heureTirage = $("input_heure_tirage").value;
@@ -1057,97 +1274,114 @@ window.prepareAndPrint = async function () {
   if ($("input_date_validite") && !$("input_date_validite").value) $("input_date_validite").value = dateValidite;
   const travaux = $("input_travaux").value;
 
-  $("p_fisav").innerText = fisavRaw; $("p_bottom_fisav").innerText = fisavRaw; $("p_ref").innerText = reference;
-  $("p_date").innerText = fmt(dateRaw);
-  $("p_date_tirage").innerText = dateTirage ? fmt(dateTirage) : ""; $("p_heure_tirage").innerText = heureTirage;
-  $("p_client").innerText = clientRaw; $("p_machine").innerText = machineRaw; $("p_ref_machine").innerText = machineRaw;
-  // Le N° d'affaire reste strictement interne (non imprimé sur la fiche client Sage)
-  if ($("p_sig_of")) $("p_sig_of").innerText = fisavRaw;
-  if ($("p_sig_validite")) $("p_sig_validite").innerText = fmtFull(dateValidite);
-  $("p_travaux_content").innerHTML = esc(travaux).replace(/\n/g, "<br>");
-
   const refForfait = $("input_forfait_ref").value, nomForfait = $("input_forfait_nom").value, diagForfait = $("input_forfait_diag").value;
-  let rows = `<tr><td>FHSAV-${esc(refForfait)}</td><td>Forfait Horaire ${esc(nomForfait)}${diagForfait ? `<br><span style="padding-left:12px;">${esc(diagForfait)}</span>` : ""}</td><td></td><td style="text-align:right;">0,00</td><td style="text-align:right;">0,00</td></tr>`;
-  const techNames = [], detailTechniciens = []; let totalQty = 0, currentUnit = "";
-  document.querySelectorAll(".tech-row").forEach((row) => {
-    const name = row.querySelector(".tech-name").value.trim().toUpperCase();
-    const qty = parseFloat(row.querySelector(".tech-qty-val").value) || 0;
-    const unit = row.querySelector(".tech-qty-unit").value;
-    if (!name) return;
-    techNames.push(name); detailTechniciens.push({ nom: name, quantite: qty, unite: unit }); totalQty += qty; currentUnit = unit;
-    rows += `<tr><td style="padding-top:3px;">FHTEC-EM2</td><td style="padding-top:3px;">Heure Technicien ${esc(name)}</td><td style="padding-top:3px;text-align:center;">${qty} ${unit === "Heure(s)" ? "H" : "J"}</td><td style="padding-top:3px;text-align:right;">0,00</td><td style="padding-top:3px;text-align:right;">0,00</td></tr>`;
-  });
-  const nbDepl = parseInt($("input_deplacements").value, 10) || 0;
-  const kmVal = $("input_kilometrage") ? (parseInt($("input_kilometrage").value, 10) || 0) : 0;
-  if (nbDepl > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Nombre de déplacements</td><td style="padding-top:3px;text-align:center;">${nbDepl}</td><td></td><td></td></tr>`;
-  if (kmVal > 0) rows += `<tr><td style="padding-top:3px;"></td><td style="padding-top:3px;">Kilométrage</td><td style="padding-top:3px;text-align:center;">${kmVal} km</td><td></td><td></td></tr>`;
-  rows += '<tr><td style="height:8px;"></td><td></td><td></td><td></td><td></td></tr>';
-  $("p_lignes_prestations").innerHTML = rows;
-  const allTechs = techNames.join(", ");
-  $("p_nom_tech").innerText = allTechs; $("p_realise_par").innerText = allTechs;
-  const total = totalQty > 0 ? `${totalQty}${currentUnit === "Heure(s)" ? " H" : " J"}` : "0,00";
-  $("p_somme_reporter").innerText = total;
-
+  const detailTechniciens = techniciens, total = temps.texte;
   const payload = {
     numero_fisav: fisavRaw, reference_intervention: reference, numero_affaire: affaireRaw, client: clientRaw, machine: machineRaw,
     date_intervention: dateRaw, date_tirage: `${dateTirage} ${heureTirage}`, date_validite: dateValidite,
     forfait_ref: refForfait, forfait_nom: nomForfait, forfait_diag: diagForfait, diagnostic: diagForfait,
     type_fiche: ficheType({ forfait_ref: refForfait, forfait_diag: diagForfait }),
-    travaux_realises: travaux, techniciens_intervenants: detailTechniciens, total_temps: total, nb_deplacements: nbDepl, kilometrage: kmVal
+    travaux_realises: travaux, techniciens_intervenants: detailTechniciens, total_temps: total, total_heures: temps.total, nb_deplacements: nbDepl, kilometrage: kmVal
   };
-  window.__lastPrintedFiche = { fisav: fisavRaw, date: dateRaw, techs: detailTechniciens, client: clientRaw, machine: machineRaw, affaire: affaireRaw, type: payload.type_fiche };
+  if(annexes){payload.pieces68=true;payload.photos68=Atelier.imgOK(annexes.avant)||Atelier.imgOK(annexes.apres);}
+  const idsImpression = [...window.__pendingArchive];
   try {
     if (currentFicheId) {
       // Fiche déjà enregistrée : on la met à jour et on garde l'ancienne version dans "revisions"
       const prev = historiqueDB.find((h) => h.id === currentFicheId);
-      const upd = { ...payload, modifie_le: serverTimestamp(), modifie_par: currentUser.email };
-      if (prev) {
-        upd.revisions = arrayUnion({
-          date: new Date().toISOString(), par: currentUser.email,
-          avant: { numero_fisav: prev.numero_fisav ?? null, travaux_realises: prev.travaux_realises ?? null, techniciens_intervenants: prev.techniciens_intervenants ?? [], total_temps: prev.total_temps ?? null }
-        });
-      }
-      await withTimeout(updateDoc(doc(db, "historique_interventions", currentFicheId), upd));
+      if(prev&&!peutCorrigerSav(prev))throw Error("Cette fiche a été rédigée par un autre compte.");
+      const ref = doc(db, "historique_interventions", currentFicheId);
+      await confirmer(corrigerFiche(ref, payload, annexes));
+      if (prev) Object.assign(prev,payload);
+      renderHistorique();
     } else {
-      // Nouvelle fiche : ID créé côté appareil (l'impression n'est pas bloquée hors-ligne)
+      // Attendre la confirmation avant de proposer un archivage.
       const newRef = doc(collection(db, "historique_interventions"));
-      await withTimeout(setDoc(newRef, { ...payload, interventions_ids: [...(window.__pendingArchive || [])], uid: currentUser.uid, email: currentUser.email, timestamp_creation: serverTimestamp() }));
+      const contenu={ ...payload, natureSav:idsImpression.length?"finale":estEtapeSav?"etape":"libre",redacteur_nom:auteurSav, interventions_ids: [...(window.__pendingArchive || [])], uid:currentUser.uid,email:currentUser.email,timestamp_creation:serverTimestamp() };
+      if(annexes){
+        const lot=writeBatch(db);
+        lot.set(newRef,contenu);lot.set(doc(db,"pieces_sav",newRef.id),annexes);
+        await confirmer(lot.commit());
+      }else await confirmer(setDoc(newRef,contenu));
       setEditMode(newRef.id);
     }
   } catch (err) {
     console.error("Erreur historique :", err);
-    if (!confirm("L'historique n'a pas pu être enregistré (" + (err.code || err.message) + ").\nImprimer quand même ?")) { resetBtn(); return; }
+    resetBtn();
+    return toast("Fiche non enregistrée. Impression et archivage suspendus : " + (err.code || err.message), "error");
   }
 
-  // Fiche longue (ex : dossier multi-jours détaillé) : mise en page continue sur plusieurs pages
-  const estLines = travaux.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 90)), 0) + detailTechniciens.length * 2;
-  const flow = estLines > 32;
-  document.querySelector(".print-only").classList.toggle("print-flow", flow);
-  document.body.classList.toggle("print-flow-body", flow);
-  $("p_page").textContent = flow ? "Page : 1 (suite page suivante)" : "Page : 1";
-
+  pro68?.saved(annexes);
+  let tirage;
+  try {
+    remplirFicheSAV(payload);
+    if(window.Atelier){
+      tirage=await Atelier.papier(annexes?.signature);
+      tirage.classList.add("imprimerSav");
+    }
+  }catch(e){ resetBtn();return alert("Fiche enregistrée. Impression interrompue. "+e.message) }
   const originalTitle = document.title;
   document.title = `Fiche_${fisavRaw.replace(/[^a-zA-Z0-9]/g, "_")}_${clientRaw.replace(/[^a-zA-Z0-9]/g, "_")}`;
+  const idImpression = currentFicheId;
   window.addEventListener("afterprint", async () => {
-    document.title = originalTitle; resetBtn();
-    await archivePending();
+    tirage?.remove();document.title = originalTitle;
+    try { await archivePending(idsImpression, idImpression); }
+    finally { resetBtn(); }
   }, { once: true });
   setTimeout(() => window.print(), 300);
-  setTimeout(resetBtn, 20000);
+
 };
 
 // ---------------------------------------------------------------------
 // HISTORIQUE DES FICHES (consultation, correction, réimpression)
 // ---------------------------------------------------------------------
-const histQuery = isClient
-  ? query(collection(db, "historique_interventions"), where("client", "==", myClientName))
-  : query(collection(db, "historique_interventions"), orderBy("timestamp_creation", "desc"), limit(300));
-onSnapshot(histQuery, (snapshot) => {
-  historiqueDB = [];
-  snapshot.forEach((d) => historiqueDB.push({ ...d.data(), id: d.id }));
-  if (isClient) historiqueDB.sort((a, b) => String(b.date_intervention || "").localeCompare(String(a.date_intervention || "")));
+const histRef = collection(db, "historique_interventions");
+const HIST_PAGE = 150;
+const histIndex = new Map();
+let chargementHistorique = null, dernierChargement = 0, observateurHistorique;
+function fusionHistorique(docs) {
+  docs.forEach(d => histIndex.set(d.id, { ...d.data(), id: d.id }));
+  historiqueDB = [...histIndex.values()].sort((a,b) =>
+    (!isClient && ((b.timestamp_creation?.seconds || 0) - (a.timestamp_creation?.seconds || 0))) ||
+    String(b.date_intervention || "").localeCompare(String(a.date_intervention || "")) || b.id.localeCompare(a.id));
   renderHistorique();
-}, onListenError("historique"));
+  pro68?.badgeSav();
+}
+const histQuery = isClient ? query(histRef, where("client", "==", myClientName)) :
+  query(histRef, orderBy("timestamp_creation", "desc"), limit(HIST_PAGE));
+onSnapshot(histQuery, snap => fusionHistorique(snap.docs), onListenError("historique"));
+if(isStaff)onSnapshot(query(histRef,orderBy("modifie_le","desc"),limit(50)),s=>fusionHistorique(s.docs.filter(d=>d.data().modifie_le)),onListenError("corrections"));
+if(isStaff)onSnapshot(query(histRef,orderBy("clotureSav.le","desc"),limit(50)),s=>fusionHistorique(s.docs.filter(d=>d.data().clotureSav)),onListenError("clôtures SAV"));
+
+// Parcours à la demande, aussi pour les anciennes fiches sans timestamp_creation.
+async function* pagesServeur(ref, taille = HIST_PAGE) {
+  let dernier;
+  do {
+    const contraintes = [orderBy(documentId()), limit(taille)];
+    if (dernier) contraintes.push(startAfter(dernier));
+    const page = await getDocsFromServer(query(ref, ...contraintes));
+    if (page.metadata?.hasPendingWrites) throw new Error("Des écritures restent en attente.");
+    yield page.docs;
+    dernier = page.docs.length === taille ? page.docs.at(-1) : null;
+  } while (dernier);
+}
+
+function chargerHistorique() {
+  if (isClient || Date.now() - dernierChargement < 60000) return;
+  if (!navigator.onLine) return toast("Historique partiel hors ligne.", "info");
+  if (chargementHistorique) return chargementHistorique;
+  chargementHistorique = (async () => {
+    try {
+      const docs = [];
+      for await (const page of pagesServeur(histRef)) docs.push(...page);
+      fusionHistorique(docs);
+      dernierChargement = Date.now();
+    } catch (err) {
+      toast("Historique partiel. Rouvrez l’historique en ligne pour compléter la recherche.", "info");
+    } finally { chargementHistorique = null; }
+  })();
+  return chargementHistorique;
+}
 
 function renderHistorique() {
   const c = $("historique-container"); if (!c) return;
@@ -1176,36 +1410,79 @@ function renderHistorique() {
       `<button data-act="hist-type" data-type="${k}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${historiqueType === k ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${l} ${cnt[k]}</button>`).join("");
   }
   const list = base.filter((h) => historiqueType === "ALL" || ficheType(h) === historiqueType);
-  if ($("historique-count")) $("historique-count").textContent = `${list.length} fiche(s)`;
+  if ($("historique-count")) $("historique-count").textContent = `${list.length} fiche${list.length>1?"s":""}`;
+  observateurHistorique?.disconnect();
   if (list.length === 0) { c.innerHTML = '<p class="text-slate-400 text-sm italic py-4 text-center">Aucune fiche trouvée.</p>'; return; }
-  c.innerHTML = list.map((h) => {
+  const carte = (h) => {
     const date = h.date_intervention ? parseLocal(h.date_intervention).toLocaleDateString("fr-FR") : "";
-    const techs = (h.techniciens_intervenants || []).map((t) => t.nom).join(", ");
-    const canEdit = isStaff && (isAdmin || h.uid === currentUser.uid);
+    const techs = (h.techniciens_intervenants || []).map((t) => nomEquipe(t.nom)).join(", ");
+    const canEdit = peutCorrigerSav(h);
     const typ = ficheType(h);
-    const reopenId = isStaff ? (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours)) : null;
+    const reopenId = isAdmin ? (Array.isArray(h.interventions_ids) ? h.interventions_ids : []).find((x) => archivedInterventions.some((z) => z.id === x && z.multiJours)) : null;
     const reopen = reopenId ? `<button data-act="dossier-restore" data-id="${esc(reopenId)}" class="shrink-0 px-3 py-2 bg-orange-100 hover:bg-orange-200 text-orange-800 text-xs font-bold rounded-lg"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "";
     const typeBadge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase ${typ === "Préventif" ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}">${typ}</span>`;
     const affBadge = !isClient && h.numero_affaire ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">Aff. ${esc(h.numero_affaire)}</span>` : "";
-    const badge = h.modifie_par ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">Modifiée</span>' : "";
+    const badge = isStaff && h.modifie_par ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">Modifiée</span>' : "";
     const affBtn = canEdit ? `<button data-act="hist-affaire" data-id="${esc(h.id)}" title="${h.numero_affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire"}" class="shrink-0 px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold rounded-lg"><i class="fa-solid fa-briefcase mr-1"></i> ${h.numero_affaire ? "Affaire" : "+ Affaire"}</button>` : "";
     const btn = canEdit ? `<button data-act="open-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen-to-square mr-1"></i> Modifier</button>` : "";
-    const printBtn = isClient ? `<button data-act="print-fiche" data-id="${esc(h.id)}" class="shrink-0 px-3 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-print mr-1"></i> PDF</button>` : "";
-    return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center justify-between gap-3"><div class="min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-slate-800">${esc(h.numero_fisav)}</span>${typeBadge}${affBadge}${badge}</div><p class="text-sm font-semibold text-brand-900 uppercase truncate">${esc(h.client)}</p><p class="text-xs text-slate-500 truncate"><i class="fa-solid fa-microchip mr-1"></i>${esc(h.machine)}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)} &nbsp;|&nbsp; <i class="fa-solid fa-user-gear mr-1"></i>${esc(techs)} &nbsp;|&nbsp; ${esc(h.total_temps || "")}${h.nb_deplacements ? ` &nbsp;|&nbsp; <i class="fa-solid fa-route mr-1"></i>${esc(h.nb_deplacements)} dépl.` : ""}</p></div><div class="flex flex-col gap-2 shrink-0">${printBtn}${btn}${affBtn}${reopen}</div></div>`;
-  }).join("");
+    return `<div class="sv-record">
+    <div class="sv-rec-id">
+     ${isStaff?'<button type="button" class="trace-link" data-p="traceSav" data-n="'+esc(h.id)+'">Suivi de la fiche</button>':''}
+     <strong>${esc(h.numero_fisav)}</strong><div>${typeBadge}${badge}</div><small>${esc(date)}</small>
+    </div>
+    <div class="sv-rec-client">
+     <strong>${esc(h.client)}</strong><span>${esc(h.machine)}</span>
+     <small>${[techs,h.total_temps,h.nb_deplacements ? h.nb_deplacements+' dépl.':''].filter(Boolean).map(esc).join(' · ')}</small>
+     ${resumeTraceSav(h)}
+    </div>
+    <div class="sv-rec-actions">
+      ${cloturableSav(h)?'<button class="trace-close" type="button" data-p="cloreSav" data-n="'+esc(h.id)+'">Clôturer la fiche</button>':''}
+      <div><button type="button" data-p="pdf" data-f="${esc(h.id)}" title="Télécharger la fiche au format A4"><svg class="i-sav" aria-hidden="true"><use href="#sav-Download"></use></svg> PDF</button><button type="button" data-act="print-fiche" data-id="${esc(h.id)}" title="Imprimer la même fiche au format A4"><svg class="i-sav" aria-hidden="true"><use href="#sav-Printer"></use></svg> Imprimer</button>${h.pieces68 && h.photos68!==false ? '<button data-p="photos" data-f="'+esc(h.id)+'">Photos</button>' : ''}</div>
+      ${(btn||affBtn||reopen||affBadge)?'<div class="sv-rec-edit">'+affBadge+affBtn+btn+reopen+'</div>':''}
+    </div></div>`;
+  };
+  c.replaceChildren();
+  let debut = 0;
+  function afficherSuite() {
+    observateurHistorique?.disconnect();
+    const taille = typeof IntersectionObserver === "undefined" ? list.length : 50;
+    c.insertAdjacentHTML("beforeend", list.slice(debut, debut + taille).map(carte).join(""));
+    debut += taille;
+    if (debut < list.length) {
+      observateurHistorique = new IntersectionObserver(([e]) => {
+        if (e.isIntersecting && e.target === c.lastElementChild) afficherSuite();
+      }, { rootMargin: "300px" });
+      observateurHistorique.observe(c.lastElementChild);
+    }
+  }
+  afficherSuite();
 }
 
-function setEditMode(id) {
+function setEditMode(id,etape=false) {
+  estEtapeSav=etape;
   currentFicheId = id;
   const banner = $("ficheEditBanner"); if (!banner) return;
   if (id) {
     const h = historiqueDB.find((x) => x.id === id);
-    $("ficheEditBannerText").textContent = (h ? `Fiche ${h.numero_fisav} enregistrée. ` : "Fiche enregistrée. ") + "Toute nouvelle impression remplace cette fiche (l'ancienne version reste conservée). Pour une autre fiche, cliquez sur « Nouvelle fiche ».";
+    $("ficheEditBannerText").textContent=(h?'Fiche '+h.numero_fisav+' · '+auteurFicheSav(h)+' · ':'Fiche enregistrée · ')+"Toute correction est datée et signalée au responsable. Pour réimprimer sans modifier, passez par l’historique.";
     banner.classList.remove("hidden");
   } else { banner.classList.add("hidden"); }
 }
 
+// Ne jamais réécrire une archive à la lecture. Proposer la correction uniquement
+// dans le formulaire du rédacteur ou du responsable, sur un lien non ambigu.
+function reprendreMachineSav(ids) {
+  if (ids?.length !== 1 || $("input_machine").value.trim() !== "1 machine(s) (Voir détail)") return;
+  const m = allInterventions.find(x=>x.id===ids[0]) || archivedInterventions.find(x=>x.id===ids[0]);
+  if (!m?.machine || m.client !== $("input_client").value || m.date !== $("input_date").value) return;
+  $("input_machine").value = m.machine;
+  if ($("input_forfait_diag").value === "Intervention Curative Multi-machines")
+    $("input_forfait_diag").value = "Intervention curative";
+  toast("Machine reprise de l’intervention. Vérifiez la fiche avant de l’enregistrer.", "info");
+}
+
 function openFiche(id) {
+  if(!peutCorrigerSav(historiqueDB.find(x=>x.id===id)))return;
   const h = historiqueDB.find((x) => x.id === id); if (!h) return;
   const diag = h.forfait_diag || h.diagnostic || "";
   const preventif = /pr[ée]ventive/i.test(diag);
@@ -1230,12 +1507,15 @@ function openFiche(id) {
   if ($("input_kilometrage")) $("input_kilometrage").value = h.kilometrage || "";
   $("fiche-tech-list").innerHTML = (h.techniciens_intervenants || []).map((t) => techRowHTML(t.nom, t.quantite, t.unite)).join("");
   window.__pendingArchive = [];
+  pro68?.media(h);
   setEditMode(id);
+  reprendreMachineSav(h.interventions_ids);
   showView("fiches");
 }
 
 function newFiche() {
   if (!confirm("Vider le formulaire et commencer une nouvelle fiche ?")) return;
+  pro68?.media();
   setEditMode(null); window.__pendingArchive = [];
   ["input_fisav", "input_reference", "input_affaire", "input_client", "input_machine", "input_travaux", "input_forfait_diag", "input_deplacements", "input_kilometrage"].forEach((id) => { if ($(id)) $(id).value = ""; });
   $("input_forfait_ref").value = "DEPAN"; $("input_forfait_nom").value = "SAV-Depannage";
@@ -1320,7 +1600,7 @@ function openDossier(id) {
   ov.id = "dossierModal";
   ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[75] px-3 backdrop-blur-sm";
   ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh]">
-    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>${intv.sousType === "Installation" ? "Installation multi-jours" : "Dossier multi-jours"}</h3>${intv.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : ""}<span id="dossierAffaireBadge" class="${!isClient && intv.affaire ? "" : "hidden "}text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">${!isClient && intv.affaire ? "Aff. " + esc(intv.affaire) : ""}</span>${isStaff ? `<button data-act="dossier-affaire" data-id="${esc(id)}" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-0.5"></i>Affaire</button>` : ""}</div><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
+    <div class="px-5 py-4 border-b flex justify-between items-start bg-slate-50 rounded-t-2xl"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-folder-open text-orange-500 mr-2"></i>${intv.sousType === "Installation" ? "Installation multi-jours" : "Dossier multi-jours"}</h3>${intv.sousType === "Installation" ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Installation</span>' : ""}<span id="dossierAffaireBadge" class="${!isClient && intv.affaire ? "" : "hidden "}text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800">${!isClient && intv.affaire ? "Aff. " + esc(intv.affaire) : ""}</span>${isAdmin ? `<button data-act="dossier-affaire" data-id="${esc(id)}" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-0.5"></i>Affaire</button>` : ""}</div><p class="text-sm text-brand-600 font-medium truncate">${esc(intv.client)} | ${esc(intv.machine)}</p>${intv.panne ? `<p class="text-xs text-slate-500 mt-1">${esc(intv.panne)}</p>` : ""}</div><button data-act="dossier-close" class="text-slate-400 hover:bg-slate-200 w-8 h-8 rounded-full shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button></div>
     <div id="dossierBody" class="p-4 overflow-y-auto custom-scroll flex-1"></div>
     ${isStaff ? `<div class="p-4 border-t bg-slate-50 rounded-b-2xl space-y-2">
       <button data-act="passage-add" data-id="${esc(id)}" class="w-full py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Ajouter un passage</button>
@@ -1333,7 +1613,7 @@ function openDossier(id) {
     </div>` : `<div class="p-3 border-t bg-slate-50 rounded-b-2xl text-center"><button data-act="dossier-close" class="px-6 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-sm">Fermer</button></div>`}</div>`;
   document.body.appendChild(ov);
   dossierUnsub = onSnapshot(query(collection(db, "interventions", id, "passages"), orderBy("date", "asc")), (snap) => {
-    dossierData = { id, passages: snap.docs.map((d) => ({ ...d.data(), id: d.id })) };
+    dossierData = { id, passages: snap.docs.map((d) => ({ ...passageEquipe(d.data()), id: d.id })) };
     renderDossierBody();
   }, onListenError("passages"));
 }
@@ -1386,30 +1666,69 @@ function openPassageForm(dossierId, passageId) {
   });
 }
 
+async function enregistrerPassages(dossierId, p) {
+  const date = p.date;
+  const lignes = [...new Set(p.techs)].map(tech => {
+    const id = idJourTech(date,tech);
+    return { tech, id, passage:doc(db,"interventions",dossierId,"passages",id),
+      presence:doc(db,"pointage",id), ancien:dossierData.passages.find(x => x.id === id) };
+  });
+  await runTransaction(db, async tx => {
+    const dossier = await tx.get(doc(db,"interventions",dossierId));
+    if (!dossier.exists() || dossier.data().statut === "Archivé") throw new Error("Dossier absent ou déjà archivé.");
+    const { client, machine, sousType, affaire = "" } = dossier.data();
+    const detail = sousType === "Installation" ? "Installation · " + machine : machine;
+    const passages = await Promise.all(lignes.map(x => tx.get(x.passage)));
+    const jours = await Promise.all(lignes.map(x => tx.get(x.presence)));
+    lignes.forEach(({tech,id,passage,presence,ancien},i) => {
+      const actuel = passages[i].data();
+      if (cleStable(actuel ? {...passageEquipe(actuel),id} : null) !== cleStable(ancien || null))
+        throw new Error("Le passage a changé. Rouvrez le dossier avant de le modifier.");
+      const sourceId = "dossier_" + dossierId + "_" + id;
+      const entrees = (jours[i].data()?.entrees || []).filter(e => e.sourceId !== sourceId);
+      entrees.push({type:"chantier", client, detail, affaire, chantier:formatChantierLabel(client,detail,affaire),
+        heures:enHeures(p.qte,p.unite), sourceId, statut:"confirme", interventionId:dossierId});
+      verifierJour(entrees);
+      tx.set(passage,{date,tech,qte:p.qte,unite:p.unite,travaux:p.travaux,
+        uid:actuel?.uid || currentUser.uid,email:actuel?.email || currentUser.email,maj:serverTimestamp(),maj_par:currentUser.email});
+      tx.set(presence,{date,tech:nomJour(jours[i],tech),entrees,maj:serverTimestamp(),maj_par:currentUser.email});
+    });
+  });
+}
+
 async function savePassage(dossierId, p) {
   if (!p.date) { toast("La date est obligatoire.", "error"); return false; }
   if (p.techs.length === 0) { toast("Cochez au moins un technicien.", "error"); return false; }
-  if (!(p.qte > 0)) { toast("Indiquez un temps passé valide.", "error"); return false; }
+  if (!(p.qte > 0) || !Number.isFinite(p.qte) || enHeures(p.qte, p.unite) > 24) { toast("Indiquez une durée positive, au maximum 24 h par passage.", "error"); return false; }
   if (!p.travaux) { toast("Décrivez les travaux réalisés.", "error"); return false; }
-  const existing = p.techs.filter((t) => dossierData.passages.some((x) => x.id === recurrenceId(p.date, t)));
+  const existing = p.techs.filter((t) => dossierData.passages.some((x) => x.id === idJourTech(p.date, t)));
   if (existing.length > 0 && !confirm(`Une saisie existe déjà ce jour-là pour : ${existing.join(", ")}.\nLa remplacer ?`)) return false;
   try {
+    if (navigator.onLine) {
+      await confirmer(enregistrerPassages(dossierId,p));
+      toast("Passage enregistré et synchronisé dans Présence.", "success");
+      return true;
+    }
+    // Hors ligne, conserver la saisie dans le cache Firestore. Ne jamais annoncer
+    // une synchronisation tant que le serveur n’a pas accepté les données.
     const batch = writeBatch(db);
     p.techs.forEach((t) => {
-      batch.set(doc(db, "interventions", dossierId, "passages", recurrenceId(p.date, t)), {
+      batch.set(doc(db, "interventions", dossierId, "passages", idJourTech(p.date, t)), {
         date: p.date, tech: t, qte: p.qte, unite: p.unite === "Jour(s)" ? "Jour(s)" : "Heure(s)", travaux: p.travaux,
         uid: currentUser.uid, email: currentUser.email, maj: serverTimestamp()
       });
     });
-    await withTimeout(batch.commit());
+    await confirmer(batch.commit());
     // Synchronisation automatique du passage vers le tableau de Présence & Chantiers
     const intv = allInterventions.find((i) => i.id === dossierId);
+    let synced = 0;
     if (intv) {
       for (const t of p.techs) {
-        await syncPassageToPointage(intv, { date: p.date, tech: t, qte: p.qte, unite: p.unite === "Jour(s)" ? "Jour(s)" : "Heure(s)" });
+        if (await syncPassageToPointage(intv, { date: p.date, tech: t, qte: p.qte, unite: p.unite === "Jour(s)" ? "Jour(s)" : "Heure(s)" })) synced++;
       }
     }
-    toast("Passage enregistré et synchronisé dans Présence.", "success");
+    if (synced === p.techs.length) toast("Passage enregistré et synchronisé dans Présence.", "success");
+    else toast("Passage enregistré. Synchronisation de présence incomplète, vérifiez le pointage.", "error");
     return true;
   } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); return false; }
 }
@@ -1418,12 +1737,25 @@ function supprimerPassage(dossierId, passageId) {
   if (!confirm("Supprimer cette saisie ?")) return;
   const p = dossierData.passages.find((x) => x.id === passageId);
   return safe(async () => {
-    await deleteDoc(doc(db, "interventions", dossierId, "passages", passageId));
-    if (p) await removePointageSource(p.date, p.tech, "dossier_" + dossierId + "_" + recurrenceId(p.date, p.tech));
+    if (!p) throw new Error("Passage introuvable.");
+    const ref = doc(db, "interventions", dossierId, "passages", passageId);
+    const id = idJourTech(p.date, p.tech);
+    const jour = doc(db, "pointage", id);
+    await runTransaction(db, async tx => {
+      const avant = await tx.get(ref);
+      const snap = await tx.get(jour);
+      if (!avant.exists() || cleStable({...passageEquipe(avant.data()),id:passageId}) !== cleStable(p))
+        throw new Error("Passage modifié entre-temps. Rouvrez le dossier.");
+      const lignes = snap.data()?.entrees || [];
+      const entrees = lignes.filter(e => e.sourceId !== "dossier_" + dossierId + "_" + id);
+      if (entrees.length !== lignes.length) tx.update(jour,{entrees,maj:serverTimestamp(),maj_par:currentUser.email});
+      tx.delete(ref);
+    });
   });
 }
 
 async function supprimerDossier(id) {
+  if(!isAdmin)return;
   if (!confirm("Supprimer définitivement ce dossier et tous ses passages ?")) return;
   try {
     const passagesCopy = [...dossierData.passages];
@@ -1432,7 +1764,7 @@ async function supprimerDossier(id) {
     batch.delete(doc(db, "interventions", id));
     await batch.commit();
     for (const p of passagesCopy) {
-      await removePointageSource(p.date, p.tech, "dossier_" + id + "_" + recurrenceId(p.date, p.tech));
+      await removePointageSource(p.date, p.tech, "dossier_" + id + "_" + idJourTech(p.date, p.tech));
     }
     closeDossier();
     toast("Dossier supprimé.", "success");
@@ -1441,12 +1773,13 @@ async function supprimerDossier(id) {
 
 // Rouvre un dossier clôturé : il redevient "en cours" avec tout son journal de passages
 async function restoreDossier(id) {
+  if(!isAdmin)return;
   if (!confirm("Rouvrir ce dossier ?\n\nIl redevient « en cours » avec tout son journal de passages. Vous pourrez corriger les saisies puis régénérer la fiche.")) return;
   await safe(() => updateDoc(doc(db, "interventions", id), { statut: "En cours" }), "Dossier rouvert : retrouvez-le dans Curatif > Ouverts.");
 }
 
 // Remplit l'éditeur de fiche avec le journal : une seule fiche, toute l'équipe, heures cumulées, nb de déplacements.
-function genererFicheDossier(id, mode) {
+async function genererFicheDossier(id, mode) {
   const intv = allInterventions.find((i) => i.id === id); if (!intv) return;
   const ps = dossierData.id === id ? dossierData.passages : [];
   if (ps.length === 0) return toast("Ajoutez au moins un passage avant de générer la fiche.", "error");
@@ -1454,7 +1787,14 @@ function genererFicheDossier(id, mode) {
   // Dossier rouvert après une première fiche finale : on propose de mettre à jour cette fiche (plus de doublon)
   let existing = null;
   if (mode === "final") {
-    const found = historiqueDB.find((h) => Array.isArray(h.interventions_ids) && h.interventions_ids.includes(id));
+    let candidates = historiqueDB;
+    try {
+      const result = await getDocsFromServer(query(histRef, where("interventions_ids", "array-contains", id)));
+      fusionHistorique(result.docs);
+      candidates = historiqueDB;
+    } catch (err) { return toast("Vérification de l’historique impossible. Reconnectez-vous avant la fiche finale.", "error"); }
+    const found = candidates.find((h) => !h.clotureSav && Array.isArray(h.interventions_ids) && h.interventions_ids.includes(id));
+    if(found&&!peutCorrigerSav(found))return toast("Cette fiche existe déjà. Son rédacteur ou le responsable peut la modifier. Pour la clôturer, ouvrez l’historique.","info");
     if (found && confirm(`Une fiche existe déjà pour ce dossier (N° FISAV ${found.numero_fisav}).\n\nOK : mettre à jour cette fiche (l'ancienne version reste conservée).\nAnnuler : créer une nouvelle fiche.`)) existing = found;
   }
   const now = new Date();
@@ -1475,7 +1815,8 @@ function genererFicheDossier(id, mode) {
   if ($("input_kilometrage")) $("input_kilometrage").value = existing ? (existing.kilometrage || "") : "";
   $("fiche-tech-list").innerHTML = Object.entries(st.totals).map(([k, v]) => { const [tech, unite] = k.split("||"); return techRowHTML(tech, v, unite); }).join("");
   window.__pendingArchive = mode === "final" ? [id] : [];
-  setEditMode(existing ? existing.id : null);
+  pro68?.media(existing);
+  setEditMode(existing ? existing.id : null,mode!=="final");
   closeDossier();
   showView("fiches");
   toast(existing ? "Fiche mise à jour prête : vérifiez puis imprimez (l'ancienne version est conservée)." : mode === "final" ? "Fiche finale prête : renseignez le N° FISAV puis imprimez (le dossier sera archivé ensuite)." : "Fiche d'étape prête : renseignez le N° FISAV puis imprimez.", "success");
@@ -1669,7 +2010,7 @@ function zoneCard(i) {
   const freq = i.frequence && i.frequence !== "Ponctuel" ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">${esc(i.frequence)}</span>` : "";
   const bcls = "px-3 py-2 text-xs font-bold rounded-lg";
   let btn;
-  if (archived) btn = (i.multiJours ? `<button data-act="dossier-restore" data-id="${esc(i.id)}" class="${bcls} bg-orange-500 hover:bg-orange-600 text-white mr-2"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "") + `<button data-act="zone-hist" data-client="${esc(i.client)}" class="${bcls} bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fa-solid fa-box-archive mr-1"></i> Voir les fiches</button>`;
+  if (archived) btn = (isAdmin && i.multiJours ? `<button data-act="dossier-restore" data-id="${esc(i.id)}" class="${bcls} bg-orange-500 hover:bg-orange-600 text-white mr-2"><i class="fa-solid fa-rotate-left mr-1"></i> Rouvrir le dossier</button>` : "") + `<button data-act="zone-hist" data-client="${esc(i.client)}" class="${bcls} bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fa-solid fa-box-archive mr-1"></i> Voir les fiches</button>`;
   else if (done) btn = `<button data-act="zone-fiche" data-id="${esc(i.id)}" class="${bcls} bg-green-500 hover:bg-green-600 text-white"><i class="fa-solid fa-file-signature mr-1"></i> Rédiger la fiche</button>`;
   else if (i.multiJours) btn = `<button data-act="dossier" data-id="${esc(i.id)}" class="${bcls} bg-brand-500 hover:bg-brand-600 text-white"><i class="fa-solid fa-folder-open mr-1"></i> Ouvrir le dossier</button>`;
   else btn = `<button data-act="open-intv" data-id="${esc(i.id)}" class="${bcls} bg-brand-500 hover:bg-brand-600 text-white"><i class="fa-solid fa-screwdriver-wrench mr-1"></i> Ouvrir / Valider</button>`;
@@ -1678,7 +2019,7 @@ function zoneCard(i) {
   const sum = i.multiJours && !archived ? `<p class="text-xs font-bold text-orange-700 mt-1" data-dossier-sum="${esc(i.id)}"></p>` : "";
   const panne = i.panne ? `<p class="text-xs text-slate-500 italic mt-1 truncate">${esc(i.panne)}</p>` : "";
   const affEditBtn = `<button data-act="edit-affaire" data-id="${esc(i.id)}" title="${i.affaire ? "Modifier le N° d'affaire" : "Attribuer un N° d'affaire (Sage ou auto)"}" class="${bcls} bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200"><i class="fa-solid fa-briefcase mr-1"></i>${i.affaire ? "Affaire" : "+ Affaire"}</button>`;
-  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3>${instBadge}${affBadge}</div><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}<div class="mt-3 flex flex-wrap items-center gap-2">${btn}${affEditBtn}</div></div></div>`;
+  return `<div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden flex"><div class="w-1.5 shrink-0" style="background-color:${cfg.border};"></div><div class="p-4 flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><h3 class="font-bold text-slate-800 uppercase truncate">${esc(i.client)}</h3>${instBadge}${affBadge}</div><p class="text-sm text-slate-600 truncate"><i class="fa-solid fa-microchip mr-1 text-slate-400"></i>${esc(i.machine)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase" style="background-color:${cfg.bg};color:${cfg.text};border:1px solid ${cfg.border};">${esc(label)}</span></div><p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"><span><i class="fa-solid fa-calendar-day mr-1"></i>${esc(date)}</span><span><i class="fa-solid fa-user-gear mr-1"></i>${esc(i.technicien || "")}</span>${freq}</p>${panne}${sum}${i.finSav?'<small class="sav-end">Intervention terminée par '+esc(i.finSav.nom)+' · '+esc(dateActionSav(i.finSav.le))+'</small>':''}<div class="mt-3 flex flex-wrap items-center gap-2">${btn}${isAdmin?affEditBtn:""}</div></div></div>`;
 }
 
 function zoneSectionHTML(def, title, icon, color, items) {
@@ -1732,6 +2073,7 @@ function updateBadges() {
 }
 
 function openAddModalFor(type, sousType) {
+  if(!isAdmin)return;
   openAddModal();
   $("formType").value = type;
   toggleMultiRow();
@@ -1744,11 +2086,20 @@ function openAddModalFor(type, sousType) {
   }
 }
 
-// Fiche d'une intervention terminée : on retrouve son groupe (même client/date/type) comme sur le tableau de bord
+// Depuis une ligne ou le tableau de bord, conserver exclusivement l’identifiant choisi.
 function zoneFiche(id) {
-  const key = Object.keys(groupedInterventionsGlobal).find((k) => groupedInterventionsGlobal[k].machines.some((m) => m.id === id));
-  if (!key) return toast("Intervention introuvable : rechargez la page.", "error");
-  redigerFicheGlobaleTerminee(key);
+  const saved=historiqueDB.find(h=>h.interventions_ids?.includes(id)&&!h.clotureSav);
+  if(saved){
+    historiqueFilter=saved.numero_fisav;historiqueMonth=historiqueClient='';historiqueType='ALL';
+    $('historiqueSearch').value=historiqueFilter;renderHistorique();showView('historique');
+    return toast("Cette fiche existe déjà. Vous pouvez la consulter ou la clôturer ici.","info");
+  }
+  const intervention = allInterventions.find(m => m.id === id);
+  if (!intervention || intervention.statut !== "Terminé")
+    return toast("Intervention absente ou non terminée. Vérifiez le planning.", "error");
+  if (!String(intervention.machine || "").trim())
+    return toast("Machine manquante sur l’intervention. Contactez le responsable.", "error");
+  preparerFicheTerminee({ ...intervention, machines: [intervention] });
 }
 
 ["curatif", "preventif"].forEach((k) => {
@@ -1763,16 +2114,15 @@ if ($("historiqueClient")) $("historiqueClient").addEventListener("change", (e) 
 // ---------------------------------------------------------------------
 const TECHS = (() => {
   const l = Array.from(document.querySelectorAll('input[name="tech"]')).map((cb) => cb.value);
-  return l.length ? l : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O. LAFNISHA", "ZOUHAIR"];
+  return l.length ? l : ["NABIL", "MEHDI", "BELKADI", "ABDELOUAHED", "O.LAFNICHA", "ZOUHAIR"];
 })();
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignoré */ } }
 };
-myTech = TECHS.find((t) => t.toLowerCase() === myTech.trim().toLowerCase()) || ls.get("gmao_my_tech") || "";
+myTech = TECHS.find((t) => t.toLowerCase() === myTech.trim().toLowerCase()) || nomEquipe(ls.get("gmao_my_tech_"+currentUser.uid)) || "";
 
 // <PURE5>
-const HEURES_JOUR = 8;    // journée standard lun–ven (modifiable) ; une demi-journée = la moitié
 const HEURES_SAMEDI = 3;  // samedi matin standard (9h–12h) pré-rempli automatiquement
 const ABSENCE_MOTIFS = ["Congé payé", "Congé sans solde", "Maladie", "Récupération", "Autre"];
 const fmtH = (x) => String(Math.round((Number(x) || 0) * 100) / 100).replace(".", ",");
@@ -1788,7 +2138,10 @@ const isSunday = (ds) => parseLocal(ds).getDay() === 0;
 const isSaturday = (ds) => parseLocal(ds).getDay() === 6;
 const isWeekend = (ds) => isSunday(ds);   // seul le dimanche est jour de repos complet
 const dayRefHours = (ds) => (isSaturday(ds) ? HEURES_SAMEDI : HEURES_JOUR);
-const isStudyTech = (tech) => Array.isArray(appSettings.etudes_samedi) && appSettings.etudes_samedi.includes(tech);
+const isStudyTech = (tech) => {
+  const liste = ptClotures[ptMonth]?.etudes_samedi ?? appSettings.etudes_samedi;
+  return Array.isArray(liste) && liste.map(nomEquipe).includes(tech);
+};
 const isStudySaturday = (ds, holiday, tech) => isSaturday(ds) && !holiday && isStudyTech(tech);
 function effectiveEntries(doc, holiday, ds, tech = "") {
   if (doc && Array.isArray(doc.entrees)) return doc.entrees;
@@ -2075,7 +2428,7 @@ function reportHTML(o) {
   }).join("");
 
   const recapRows = sums.map((s) => {
-    const coursNote = (s.tech && Array.isArray(appSettings.etudes_samedi) && appSettings.etudes_samedi.includes(s.tech)) ? ' <small style="color:#0d9488">(Cours)</small>' : "";
+    const coursNote = (s.tech && isStudyTech(s.tech)) ? ' <small style="color:#0d9488">(Cours)</small>' : "";
     return `<tr><td class="l"><b>${esc(s.tech)}</b></td><td>${fmtH(s.joursTrav)} j</td><td>${fmtH(s.joursNormaux)} j</td><td><b>${s.deplacements}</b></td><td>${fmtH(s.worked)} h</td><td>${s.abs ? absDays(s.abs) + " j" : "0"}${coursNote}</td></tr>`;
   }).join("");
 
@@ -2188,13 +2541,13 @@ function todoSort(list) {
 
 // ---------- To-do list ----------
 let todoList = [];
-let todoTech = ls.get("gmao_todo_tech") || myTech || "ALL";
+let todoTech = isDirecteur ? "ALL" : myTech || nomEquipe(ls.get("gmao_todo_tech")) || "ALL";
 let todoStatus = "Ouvert";
 let todoSearch = "";
 
 if (isStaff) {
   onSnapshot(collection(db, "taches"), (snap) => {
-    todoList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    todoList = snap.docs.map((d) => { const t=d.data(); return {...t,techs:(t.techs || []).map(nomEquipe),id:d.id}; });
     renderTodo(); updateBadges();
   }, onListenError("taches"));
 }
@@ -2223,7 +2576,10 @@ function todoCardHTML(t) {
 function renderTodo() {
   const box = $("todo-container"); if (!box) return;
   const btnNewTodo = document.querySelector('[data-act="todo-new"]');
-  if (btnNewTodo) btnNewTodo.classList.toggle("hidden", !isAdmin);
+  if (btnNewTodo) {
+    btnNewTodo.disabled = btnNewTodo.hidden = !isDirecteur;
+    btnNewTodo.classList.toggle("hidden", !isDirecteur);
+  }
   const pill = (on, attrs, label, n) => `<button ${attrs} class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${on ? "bg-brand-500 text-white border-brand-500" : "bg-white text-slate-600 border-slate-200"}">${esc(label)} <span class="${on ? "text-blue-100" : "text-slate-400"}">${n}</span></button>`;
   const openFor = (tech) => todoFilter(todoList, { tech, status: "Ouvert", q: todoSearch }).length;
   $("todo-techs").innerHTML = pill(todoTech === "ALL", 'data-act="todo-tech" data-tech="ALL"', "Tous", openFor("ALL")) +
@@ -2238,7 +2594,7 @@ function renderTodo() {
     meSel.innerHTML = '<option value="">— choisir —</option>' + TECHS.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
     meSel.dataset.ready = "1";
   }
-  if (meSel) meSel.value = myTech;
+  if (meSel) {meSel.value=myTech;if(userRole==="tech")meSel.disabled=true;}
   const list = todoSort(todoFilter(todoList, { ...base, status: todoStatus }));
   box.innerHTML = list.length ? list.map(todoCardHTML).join("") : `<p class="text-slate-400 text-sm italic text-center py-10">${todoStatus === "Terminé" ? "Aucune tâche terminée." : "Aucune tâche ouverte. 🎉"}</p>`;
 }
@@ -2257,8 +2613,11 @@ function deleteTodo(id) {
 }
 
 function openTodoModal(id) {
-  if (!isAdmin) return toast("Seul l'administrateur peut créer ou modifier une tâche.", "error");
-  const t = id ? todoList.find((x) => x.id === id) : null;
+  const creation = id === null;
+  if (creation && !isDirecteur) return toast("Création réservée au directeur général.", "error");
+  if (!isAdmin) return toast("Modification réservée aux responsables.", "error");
+  const t = creation ? null : todoList.find((x) => x.id === id);
+  if (!creation && !t) return toast("Cette tâche est introuvable.", "error");
   const old = $("todoModal"); if (old) old.remove();
   const preTechs = t ? t.techs || [] : todoTech !== "ALL" ? [todoTech] : myTech ? [myTech] : [];
   const fld = "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white", lbl = "block text-xs font-bold text-slate-600 mb-1";
@@ -2288,8 +2647,8 @@ function openTodoModal(id) {
     if (!payload.titre) return toast("Indiquez la tâche.", "error");
     const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
     try {
-      if (t) await withTimeout(updateDoc(doc(db, "taches", t.id), payload));
-      else await withTimeout(addDoc(collection(db, "taches"), { ...payload, statut: "Ouvert", cree_uid: currentUser.uid, cree_par: currentUser.email, cree_le: serverTimestamp() }));
+      if (t) await confirmer(updateDoc(doc(db, "taches", t.id), payload));
+      else await confirmer(addDoc(collection(db, "taches"), { ...payload, statut: "Ouvert", cree_uid: currentUser.uid, cree_par: currentUser.email, cree_le: serverTimestamp() }));
       ov.remove(); toast("Tâche enregistrée.", "success");
     } catch (err) { console.error(err); toast("Enregistrement refusé : " + (err.code || err.message), "error"); btn.disabled = false; }
   });
@@ -2297,7 +2656,8 @@ function openTodoModal(id) {
 
 if ($("todo-search")) $("todo-search").addEventListener("input", (e) => { todoSearch = e.target.value; renderTodo(); });
 if ($("todo-me")) $("todo-me").addEventListener("change", (e) => {
-  myTech = e.target.value; ls.set("gmao_my_tech", myTech);
+  if(userRole==="tech")return;
+  myTech = e.target.value; ls.set("gmao_my_tech_"+currentUser.uid, myTech);
   if (myTech) { todoTech = myTech; ls.set("gmao_todo_tech", todoTech); }
   renderTodo(); updateBadges();
 });
@@ -2308,11 +2668,10 @@ let ptDocs = {}, ptDocList = [], ptFeries = {}, ptClotures = {}, appSettings = {
 let ptUnsub = null, ptFeriesUnsub = null, ptCloturesUnsub = null;
 if (isStaff) {
   onSnapshot(doc(db, "settings", "general"), (snap) => {
-    if (snap.exists()) {
-      appSettings = { compta_email: "compta@a2cim.net", etudes_samedi: [], ...snap.data() };
-      renderPointage();
-    }
-  }, () => {});
+    appSettings = { compta_email: "compta@a2cim.net", etudes_samedi: [], ...snap.data() };
+    pro68?.equipe(appSettings.equipe68);
+    renderPointage();
+  }, onListenError("paramètres"));
 }
 
 const PT_CLS = { holiday: "bg-violet-100 text-violet-700", etudes: "bg-teal-100 text-teal-800", missing: "bg-amber-50 text-amber-500", weekend: "bg-slate-100 text-slate-300", empty: "text-slate-300", absent: "bg-red-100 text-red-700", mixed: "bg-orange-100 text-orange-800", full: "bg-green-100 text-green-800", part: "bg-yellow-100 text-yellow-800", over: "bg-blue-100 text-blue-800" };
@@ -2320,9 +2679,12 @@ const WD = ["D", "L", "M", "M", "J", "V", "S"];
 
 function subscribePointage() {
   if (ptUnsub) ptUnsub();
+  const moisDemande = ptMonth;
+  ptDocs = {}; ptDocList = [];
   const days = monthDays(ptMonth);
   ptUnsub = onSnapshot(query(collection(db, "pointage"), where("date", ">=", days[0]), where("date", "<=", days[days.length - 1])), (snap) => {
-    ptDocList = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    if (moisDemande !== ptMonth) return;
+    ptDocList = snap.docs.map((d) => { const jour=d.data(); return {...jour,tech:nomEquipe(jour.tech),id:d.id}; });
     ptDocs = {}; ptDocList.forEach((d) => { ptDocs[`${d.date}__${d.tech}`] = d; });
     renderPointage();
   }, onListenError("pointage"));
@@ -2503,6 +2865,7 @@ function openDayModal(tech, ds) {
     const act = b.dataset.pt;
     if (act === "cancel") return ov.remove();
     if (!canEdit) return;
+    if (act.startsWith("add-") && rows.length >= MAX_LIGNES) return toast("Maximum de 12 lignes par jour.", "error");
     if (act === "add-client") { rows.push({ type: "chantier", client: "", detail: "", affaire: "", heures: remaining(), sourceId: "" }); return drawRows(); }
     if (act === "add-atelier") { rows.push({ type: "atelier", heures: remaining() }); return drawRows(); }
     if (act === "add-abs") { rows.push({ type: "absence", motif: "Congé payé", heures: remaining() }); return drawRows(); }
@@ -2513,7 +2876,7 @@ function openDayModal(tech, ds) {
       const cleaned = [], unknown = new Set();
       for (const r of rows) {
         const h = Number(r.heures);
-        if (!(h > 0)) continue;
+        if (!Number.isFinite(h) || h <= 0) return toast("Corrigez ou retirez les lignes sans durée positive.", "error");
         if (r.type === "absence") cleaned.push({ type: "absence", motif: r.motif || "Congé payé", heures: h });
         else if (r.type === "atelier") cleaned.push({ type: "atelier", heures: h });
         else {
@@ -2531,13 +2894,21 @@ function openDayModal(tech, ds) {
           cleaned.push(item);
         }
       }
-      const tot = cleaned.reduce((n, x) => n + x.heures, 0);
+      let tot;
+      try { tot = verifierJour(cleaned); }
+      catch (err) { return toast(err.message, "error"); }
       if (tot > 24) return toast("Plus de 24 h sur la même journée : vérifiez les heures.", "error");
       if (tot > 12 && !confirm(`${fmtH(tot)} h sur la même journée. Confirmer ?`)) return;
       if (unknown.size && !confirm(`Client absent du parc : ${[...unknown].join(", ")}.\n\nUne orthographe différente serait comptée comme un autre client (donc un déplacement). Enregistrer tel quel ?`)) return;
       b.disabled = true;
       try {
-        await withTimeout(setDoc(doc(db, "pointage", recurrenceId(ds, tech)), { date: ds, tech, entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email }));
+        const ref = doc(db, "pointage", idJourTech(ds, tech));
+        await confirmer(runTransaction(db, async tx => {
+          const snap = await tx.get(ref);
+          if (cleStable(snap.data()?.entrees ?? []) !== cleStable(ex?.entrees ?? []))
+            throw new Error("Cette journée a changé. Fermez et rouvrez la saisie avant de continuer.");
+          tx.set(ref, { date: ds, tech:nomJour(snap,tech), entrees: cleaned, maj: serverTimestamp(), maj_par: currentUser.email });
+        }));
         toast(`Journée du ${fmtDate(ds)} enregistrée.`, "success");
         ov.remove();
 
@@ -2626,15 +2997,19 @@ async function fillTechAtelier(tech) {
   if (emptyDays.length === 0) return toast(`Tous les jours ouvrés (lun–ven) de ${tech} sont déjà remplis pour ce mois.`, "info");
   if (!confirm(`Remplir ${emptyDays.length} jour(s) ouvré(s) vide(s) de ${tech} en « ${HEURES_JOUR} h Atelier » pour ce mois ?\n\nLes jours déjà saisis, samedis, dimanches et jours fériés ne sont pas modifiés.`)) return;
   try {
-    const batch = writeBatch(db);
-    emptyDays.forEach((ds) => {
-      batch.set(doc(db, "pointage", recurrenceId(ds, tech)), {
-        date: ds, tech, entrees: [{ type: "atelier", heures: HEURES_JOUR }],
-        maj: serverTimestamp(), maj_par: currentUser.email
+    const count = await runTransaction(db, async tx => {
+      const jours = await Promise.all(emptyDays.map(d => tx.get(doc(db, "pointage", idJourTech(d, tech)))));
+      const feries = await Promise.all(emptyDays.map(d => tx.get(doc(db, "feries", d))));
+      let n = 0;
+      jours.forEach((jour, i) => {
+        if (jour.data()?.entrees?.length || feries[i].exists()) return;
+        tx.set(jour.ref, { date: emptyDays[i], tech:nomJour(jour,tech), entrees: [{ type: "atelier", heures: HEURES_JOUR }],
+          maj: serverTimestamp(), maj_par: currentUser.email });
+        n++;
       });
+      return n;
     });
-    await batch.commit();
-    toast(`${emptyDays.length} jour(s) rempli(s) en Atelier (${HEURES_JOUR} h) pour ${tech}.`, "success");
+    toast(`${count} jour(s) rempli(s) en Atelier (${HEURES_JOUR} h) pour ${tech}.`, "success");
   } catch (err) {
     console.error("fillTechAtelier:", err);
     toast("Remplissage échoué : " + (err.code || err.message), "error");
@@ -2642,7 +3017,8 @@ async function fillTechAtelier(tech) {
 }
 
 // PDF du mois : on remplit la zone d'impression dédiée, puis la boîte d'impression permet « Enregistrer au format PDF »
-function exportPointagePdf() {
+async function exportPointagePdf() {
+  await chargerHistorique();
   const days = monthDays(ptMonth), today = localDateStr();
   const missing = TECHS.map((t) => [t, techSummary(t, days, ptDocs, ptFeries, today).missing]).filter((x) => x[1] > 0);
   if (missing.length && !confirm("Des jours ouvrés restent à compléter :\n" + missing.map((x) => `• ${x[0]} : ${x[1]} jour(s)`).join("\n") + "\n\nExporter le PDF quand même ?")) return;
@@ -2667,12 +3043,12 @@ function exportPointage() {
 // SYNCHRONISATION INTERVENTIONS (CURATIF / INSTALLATIONS / PRÉVENTIF CLÔTURÉ) -> PRÉSENCE
 // ---------------------------------------------------------------------
 function parseTechList(techStr) {
-  return String(techStr || "").split(",").map((s) => s.trim()).filter(Boolean)
+  return affectationEquipe(String(techStr || "")).split(",").map((s) => s.trim()).filter(Boolean)
     .map((n) => TECHS.find((t) => t.toLowerCase() === n.toLowerCase())).filter(Boolean);
 }
 
 async function syncPointageEntry({ date, tech, client, detail, affaire, heures, sourceId, preserveExistingHours = false, statut = "estime", interventionId = "", fisav = "" }) {
-  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === nomEquipe(String(tech || "").trim()).toLowerCase());
   if (!date || !matchedTech || !client || !sourceId) return false;
   const ym = String(date).slice(0, 7);
   if (ptClotures[ym]) {
@@ -2683,15 +3059,17 @@ async function syncPointageEntry({ date, tech, client, detail, affaire, heures, 
     toast("Hors-ligne : la présence sera à synchroniser au retour du réseau (bouton Synchro interv.).", "info");
     return false;
   }
-  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  const ref = doc(db, "pointage", idJourTech(date, matchedTech));
   try {
-    let limitHit = false;
-    await runTransaction(db, async (tx) => {
+
+    const resultat = await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       const entrees = snap.exists() && Array.isArray(snap.data().entrees) ? [...snap.data().entrees] : [];
       const idx = entrees.findIndex((e) => e.sourceId === sourceId);
-      const hVal = Math.max(0.5, Math.min(24, Number(heures) || HEURES_JOUR));
+      const hVal = Number(heures);
+      if (!Number.isFinite(hVal) || hVal <= 0 || hVal > 24) throw new Error("Temps invalide pour " + matchedTech);
       const prev = idx >= 0 ? entrees[idx] : null;
+      if (prev?.statut === "confirme" && statut === "estime" && prev.fisav) return false;
       const entry = {
         type: "chantier",
         client,
@@ -2705,24 +3083,23 @@ async function syncPointageEntry({ date, tech, client, detail, affaire, heures, 
       if (interventionId || (prev && prev.interventionId)) entry.interventionId = interventionId || prev.interventionId;
       if (fisav || (prev && prev.fisav)) entry.fisav = fisav || prev.fisav;
       if (idx >= 0) entrees[idx] = entry;
-      else if (entrees.length < 12) entrees.push(entry);
-      else { limitHit = true; return; }
-      tx.set(ref, { date, tech: matchedTech, entrees, maj: serverTimestamp(), maj_par: currentUser.email });
+      else entrees.push(entry);
+      verifierJour(entrees);
+      tx.set(ref, { date, tech: nomJour(snap,matchedTech), entrees, maj: serverTimestamp(), maj_par: currentUser.email });
     });
-    if (limitHit) { toast(`Limite de 12 lignes atteinte le ${fmtDate(date)} pour ${matchedTech}.`, "error"); return false; }
-    return true;
+    return resultat !== false;
   } catch (err) {
     console.error("syncPointageEntry:", err);
-    toast("Synchro présence échouée : " + (err.code || err.message), "error");
+    toast("Présence " + matchedTech + " du " + fmtDate(date) + " non synchronisée : " + (err.code || err.message), "error");
     return false;
   }
 }
 
 async function removePointageSource(date, tech, sourceId) {
-  const matchedTech = TECHS.find((t) => t.toLowerCase() === String(tech || "").trim().toLowerCase());
+  const matchedTech = TECHS.find((t) => t.toLowerCase() === nomEquipe(String(tech || "").trim()).toLowerCase());
   if (!date || !matchedTech || !sourceId || !navigator.onLine) return;
   if (ptClotures[String(date).slice(0, 7)]) return;
-  const ref = doc(db, "pointage", recurrenceId(date, matchedTech));
+  const ref = doc(db, "pointage", idJourTech(date, matchedTech));
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -2730,7 +3107,7 @@ async function removePointageSource(date, tech, sourceId) {
       const prev = Array.isArray(snap.data().entrees) ? snap.data().entrees : [];
       const next = prev.filter((e) => e.sourceId !== sourceId);
       if (next.length === prev.length) return;
-      tx.set(ref, { date, tech: matchedTech, entrees: next, maj: serverTimestamp(), maj_par: currentUser.email });
+      tx.set(ref, { date, tech: nomJour(snap,matchedTech), entrees: next, maj: serverTimestamp(), maj_par: currentUser.email });
     });
   } catch (err) { console.error("removePointageSource:", err); }
 }
@@ -2738,13 +3115,15 @@ async function removePointageSource(date, tech, sourceId) {
 async function syncPassageToPointage(intv, passage) {
   if (!intv || !passage || !passage.date || !passage.tech) return false;
   const detail = intv.sousType === "Installation" ? `Installation · ${intv.machine}` : intv.machine;
-  const hoursVal = passage.unite === "Jour(s)" ? (Number(passage.qte) || 1) * HEURES_JOUR : (Number(passage.qte) || HEURES_JOUR);
-  const sourceId = "dossier_" + intv.id + "_" + recurrenceId(passage.date, passage.tech);
+  const hoursVal = enHeures(passage.qte, passage.unite);
+  const sourceId = "dossier_" + intv.id + "_" + idJourTech(passage.date, passage.tech);
   return syncPointageEntry({ date: passage.date, tech: passage.tech, client: intv.client, detail, affaire: intv.affaire || "", heures: hoursVal, sourceId, preserveExistingHours: false, statut: "confirme", interventionId: intv.id });
 }
 
 async function syncInterventionToPointage(intv, opts = {}) {
   if (!intv || !intv.date || !intv.client || intv.multiJours) return 0;
+  // Les fiches V67 archivées ont déjà été pointées dans la transaction d’archivage.
+  if (intv.fichePointage) return 0;
   const techs = parseTechList(intv.technicien);
   if (techs.length === 0) return 0;
   let count = 0;
@@ -2759,15 +3138,15 @@ async function syncInterventionToPointage(intv, opts = {}) {
     const affaire = intv.affaire || (sameDay.find((x) => x.affaire) || {}).affaire || "";
     const sourceId = "prev_" + recurrenceId(intv.client, intv.date);
     for (const tech of techs) {
-      if (await syncPointageEntry({ date: intv.date, tech, client: intv.client, detail, affaire, heures: opts.heures || HEURES_JOUR, sourceId, preserveExistingHours: opts.preserveExistingHours !== false, statut: opts.statut || "estime", interventionId: intv.id })) count++;
+      if (await syncPointageEntry({ date: intv.date, tech, client: intv.client, detail, affaire, heures: opts.heures ?? HEURES_JOUR, sourceId, preserveExistingHours: opts.preserveExistingHours !== false, statut: opts.statut || "estime", interventionId: intv.id })) count++;
     }
     return count;
   }
 
   if (intv.type === "Curatif") {
     const detail = intv.sousType === "Installation" ? `Installation · ${intv.machine}` : intv.machine;
-    const sourceId = "cur_" + intv.id;
-    const h = opts.heures || Number(intv.heures) || HEURES_JOUR;
+    const sourceId = intv.sourcePointage || "cur_" + intv.id;
+    const h = opts.heures ?? intv.heures ?? HEURES_JOUR;
     for (const tech of techs) {
       if (await syncPointageEntry({ date: intv.date, tech, client: intv.client, detail, affaire: intv.affaire || "", heures: h, sourceId, preserveExistingHours: opts.preserveExistingHours === true, statut: opts.statut || "estime", interventionId: intv.id })) count++;
     }
@@ -2802,7 +3181,8 @@ function openAffaireModal({ title, subtitle, currentValue, dateStr, onSave }) {
   ov.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => ov.remove()));
   ov.querySelector("#btnGenAutoAff").addEventListener("click", async () => {
     const b = ov.querySelector("#btnGenAutoAff"); b.disabled = true; b.textContent = "...";
-    inp.value = await allocateAutoAffaire(dateStr);
+    try { inp.value = await allocateAutoAffaire(dateStr); }
+    catch (err) { toast("Réservation impossible : " + (err.code || err.message), "error"); }
     b.disabled = false; b.textContent = "Auto";
   });
   form.addEventListener("submit", async (e) => {
@@ -2814,6 +3194,7 @@ function openAffaireModal({ title, subtitle, currentValue, dateStr, onSave }) {
 }
 
 function editDossierAffaire(id) {
+  if(!isAdmin)return;
   const intv = allInterventions.find((x) => x.id === id); if (!intv) return;
   openAffaireModal({
     title: "N° d'Affaire du dossier",
@@ -2837,12 +3218,14 @@ function editDossierAffaire(id) {
 
 async function syncMonthPointage() {
   const ym = ptMonth;
+  if (ptClotures[ym] || !navigator.onLine) return toast("Synchronisation impossible hors ligne ou sur un mois clôturé.", "error");
   toast("Synchronisation des interventions du mois…");
   let synced = 0;
   try {
     const pool = [...allInterventions, ...archivedInterventions];
+    const aSynchroniser = pool.filter(x => !x.fichePointage && x.date <= localDateStr());
     // 1. Curatifs simples du mois
-    for (const intv of pool.filter((x) => x.type === "Curatif" && !x.multiJours && String(x.date || "").startsWith(ym))) {
+    for (const intv of aSynchroniser.filter((x) => x.type === "Curatif" && !x.multiJours && String(x.date || "").startsWith(ym))) {
       synced += await syncInterventionToPointage(intv, { preserveExistingHours: true });
     }
     // 2. Dossiers multi-jours (dépannages & installations) : on synchronise leurs passages du mois
@@ -2856,14 +3239,11 @@ async function syncMonthPointage() {
       }
     }
     // 3. Préventifs UNIQUEMENT s'ils sont clôturés (Terminé ou Archivé) dans le mois
-    const seenPrev = new Set();
-    for (const intv of pool.filter((x) => x.type === "Préventif" && (x.statut === "Terminé" || x.statut === "Archivé") && String(x.date || "").startsWith(ym))) {
-      const k = `${intv.client}||${intv.date}`;
-      if (seenPrev.has(k)) continue;
-      seenPrev.add(k);
+
+    for (const intv of aSynchroniser.filter((x) => x.type === "Préventif" && (x.statut === "Terminé" || x.statut === "Archivé") && String(x.date || "").startsWith(ym))) {
       synced += await syncInterventionToPointage(intv, { preserveExistingHours: true });
     }
-    toast(synced ? `Synchronisation terminée : ${synced} entrée(s) mise(s) à jour.` : "Aucune intervention à synchroniser pour ce mois.", "success");
+    toast(`Synchronisation : ${synced} écriture(s) confirmée(s). Les fiches déjà pointées sont conservées.`, "info");
   } catch (err) {
     console.error("syncMonthPointage:", err);
     toast("Synchronisation échouée : " + (err.code || err.message), "error");
@@ -2875,8 +3255,18 @@ async function syncMonthPointage() {
 // N° D'AFFAIRE SUR ANCIENNES INTERVENTIONS / INSTALLATIONS / HISTORIQUE
 // ---------------------------------------------------------------------
 function editAnyAffaire(id) {
+  if(!isAdmin)return;
   const intv = allInterventions.find((x) => x.id === id) || archivedInterventions.find((x) => x.id === id);
   if (!intv) return toast("Intervention introuvable.", "error");
+  if (intv.fichePointage) {
+    const ouvrir = async () => {
+      const fiche = await getDocFromServer(doc(db, "historique_interventions", intv.fichePointage));
+      if (!fiche.exists()) throw new Error("Fiche liée introuvable.");
+      fusionHistorique([fiche]);
+      editHistoriqueAffaire(fiche.id);
+    };
+    return safe(ouvrir);
+  }
   openAffaireModal({
     title: "N° d'Affaire",
     subtitle: `${intv.client} · ${intv.machine}`,
@@ -2898,6 +3288,7 @@ function editAnyAffaire(id) {
 }
 
 function editHistoriqueAffaire(id) {
+  if(!peutCorrigerSav(historiqueDB.find(x=>x.id===id)))return;
   const h = historiqueDB.find((x) => x.id === id);
   if (!h) return;
   openAffaireModal({
@@ -2907,13 +3298,14 @@ function editHistoriqueAffaire(id) {
     dateStr: h.date_intervention,
     onSave: async (numero_affaire) => {
       await safe(async () => {
-        await updateDoc(doc(db, "historique_interventions", id), {
-          numero_affaire, modifie_le: serverTimestamp(), modifie_par: currentUser.email
-        });
+        await corrigerFiche(doc(db, "historique_interventions", id), { numero_affaire });
+        h.numero_affaire = numero_affaire;
+        renderHistorique();
+        if(!isAdmin)return;
         const linkedIds = Array.isArray(h.interventions_ids) ? h.interventions_ids : [];
         for (const intvId of linkedIds) {
           const intv = allInterventions.find((x) => x.id === intvId) || archivedInterventions.find((x) => x.id === intvId);
-          if (!intv) continue;
+          if (!intv || intv.fichePointage === id) continue;
           await updateDoc(doc(db, "interventions", intvId), { affaire: numero_affaire });
           const updated = { ...intv, affaire: numero_affaire };
           if (updated.multiJours) {
@@ -2923,7 +3315,7 @@ function editHistoriqueAffaire(id) {
             await syncInterventionToPointage(updated, { preserveExistingHours: true });
           }
         }
-      }, numero_affaire ? `N° d'affaire ${numero_affaire} enregistré et synchronisé.` : "N° d'affaire retiré.");
+      }, numero_affaire ? `N° d'affaire ${numero_affaire} enregistré.` : "N° d'affaire retiré.");
     }
   });
 }
@@ -2995,9 +3387,59 @@ function openTodoNotifyModal(id) {
 }
 
 // ---------------------------------------------------------------------
-// ENVOI DIRECT PAR EMAIL À LA COMPTABILITÉ (compta@a2cim.net)
-// ---------------------------------------------------------------------
+// Capture de ce que l’administrateur a effectivement vérifié à l’écran.
+function etatMois(ym, days) {
+  return {
+    mois: ym, adresse: appSettings.compta_email || "compta@a2cim.net",
+    etudes: appSettings.etudes_samedi || [],
+    jours: days.flatMap(d => TECHS.map(t => ptDocs[d + "__" + t]?.entrees ?? null)),
+    feries: days.map(d => ptFeries[d]?.libelle ?? null)
+  };
+}
+
+async function cloturerMois(etat, totaux, sommes) {
+  const ym = etat.mois, days = monthDays(ym);
+  const ref = doc(db, "clotures_pointage", ym);
+  const journal = doc(collection(db, "journal_clotures"));
+  const jours = days.flatMap(d => TECHS.map(t => doc(db, "pointage", idJourTech(d, t))));
+  const feries = days.map(d => doc(db, "feries", d));
+  const modifie = () => new Error("Le relevé a changé. Rouvrez-le et vérifiez les données.");
+  if (ptMonth !== ym || cleStable(etatMois(ym, days)) !== cleStable(etat)) throw modifie();
+  if (ptDocList.some(x => !TECHS.includes(x.tech) || x.id !== idJourTech(x.date,x.tech)))
+    throw new Error("Identifiant de pointage non reconnu. Vérifiez les journées avant de clôturer.");
+  etat.jours.filter(Boolean).forEach(verifierJour);
+  await runTransaction(db, async tx => {
+    if ((await tx.get(ref)).exists()) throw new Error("Ce mois a déjà été clôturé.");
+    const params = (await tx.get(doc(db, "settings", "general"))).data() || {};
+    // Lire aussi les journées encore vides afin de détecter une saisie concurrente.
+    const lire = async refs => {
+      const docs = [];
+      for (let i = 0; i < refs.length; i += 20)
+        docs.push(...await Promise.all(refs.slice(i, i + 20).map(r => tx.get(r))));
+      return docs;
+    };
+    const actuel = {
+      mois: ym, adresse: params.compta_email || "compta@a2cim.net",
+      etudes: params.etudes_samedi || [],
+      jours: (await lire(jours)).map(d => d.data()?.entrees ?? null),
+      feries: (await lire(feries)).map(d => d.data()?.libelle ?? null)
+    };
+    if (cleStable(actuel) !== cleStable(etat)) throw modifie();
+    const validation = {
+      ym, valide_par: currentUser.email, valide_le: serverTimestamp(), destinataire: etat.adresse,
+      totaux, sommes, etudes_samedi: etat.etudes
+    };
+    tx.set(ref, validation);
+    tx.set(journal, { ym, action: "cloture", auteur: currentUser.uid, date: serverTimestamp(), totaux });
+  });
+}
+
 function openComptaEmailModal() {
+  if (!isAdmin) return;
+  if (!navigator.onLine) return toast("Connexion requise pour vérifier la clôture.", "error");
+  const ym = ptMonth;
+  const etat = etatMois(ym, monthDays(ym));
+  const dejaClos = ptClotures[ym];
   const old = $("comptaEmailModal"); if (old) old.remove();
   const days = monthDays(ptMonth), today = localDateStr();
   const [y, m] = ptMonth.split("-").map(Number);
@@ -3011,7 +3453,7 @@ function openComptaEmailModal() {
     ? `<div class="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl text-xs"><p class="font-bold mb-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Jours ouvrés non saisis :</p><p>${missingList.map((s) => `${esc(s.tech)} (${s.missing} j)`).join(" · ")}</p></div>`
     : `<div class="bg-green-50 border border-green-200 text-green-800 p-3 rounded-xl text-xs font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Tous les jours ouvrés écoulés sont complétés.</div>`;
 
-  const comptaEmail = (appSettings && appSettings.compta_email) || "compta@a2cim.net";
+  const comptaEmail = dejaClos?.destinataire || etat.adresse;
   const estCount = ptDocList.reduce((n, d) => n + (d.entrees || []).filter((e) => e.statut === "estime").length, 0);
   const estWarn = estCount ? `<div class="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl text-xs"><i class="fa-solid fa-clock mr-1"></i><b>${estCount} ligne(s) encore en statut « Estimé »</b> (ouvrez les cases pour confirmer si besoin).</div>` : "";
   const ov = document.createElement("div");
@@ -3019,7 +3461,7 @@ function openComptaEmailModal() {
   ov.className = "fixed inset-0 bg-slate-900 bg-opacity-60 flex items-center justify-center z-[85] px-3 backdrop-blur-sm";
   ov.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 space-y-4">
     <div class="flex justify-between items-start border-b pb-3">
-      <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-envelope-circle-check text-brand-600 mr-2"></i>Clôture &amp; Envoi Comptabilité</h3><p class="text-xs text-slate-500 mt-0.5 capitalize">Période : <b>${esc(monthLabel)}</b> · Destinataire : <b>${esc(comptaEmail)}</b></p></div>
+      <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-envelope-circle-check text-brand-600 mr-2"></i>Clôture et brouillon comptable</h3><p class="text-xs text-slate-500 mt-0.5 capitalize">Période : <b>${esc(monthLabel)}</b> · Destinataire : <b>${esc(comptaEmail)}</b></p></div>
       <button type="button" data-close class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button>
     </div>
     ${warnHTML}${estWarn}
@@ -3030,12 +3472,12 @@ function openComptaEmailModal() {
     </div>
     <label class="flex items-start gap-2.5 text-sm text-slate-700 bg-blue-50/60 border border-blue-200 p-3 rounded-xl cursor-pointer select-none">
       <input type="checkbox" id="chkComptaVerified" class="w-4 h-4 mt-0.5 rounded border-slate-300 text-brand-600">
-      <span>Je confirme que le relevé de <b>${esc(monthLabel)}</b> est vérifié. L'envoi enregistrera la validation et <b>verrouillera le mois</b>.</span>
+      <span>Je confirme que le relevé de <b>${esc(monthLabel)}</b> est vérifié. ${dejaClos ? "Le mois est déjà clôturé." : "La validation verrouillera le mois."}</span>
     </label>
     <p class="text-[11px] text-slate-500"><i class="fa-solid fa-paperclip mr-1"></i>Pensez à joindre le fichier <b>Presence_${esc(ptMonth)}.pdf</b> dans l'email qui va s'ouvrir.</p>
     <div class="flex flex-col sm:flex-row gap-2 pt-1">
       <button type="button" id="btnComptaPdfFirst" class="px-4 py-2.5 bg-red-100 hover:bg-red-200 text-red-800 font-bold rounded-xl text-xs"><i class="fa-solid fa-file-pdf mr-1"></i>Générer le PDF</button>
-      <button type="button" id="btnComptaSend" disabled class="flex-1 py-2.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm shadow-sm"><i class="fa-solid fa-paper-plane mr-2"></i>Clôturer &amp; Envoyer</button>
+      <button type="button" id="btnComptaSend" disabled class="flex-1 py-2.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm shadow-sm"><i class="fa-solid fa-paper-plane mr-2"></i>${dejaClos ? "Préparer le brouillon" : "Clôturer et préparer le mail"}</button>
     </div>
   </div>`;
   document.body.appendChild(ov);
@@ -3044,15 +3486,24 @@ function openComptaEmailModal() {
   ov.querySelector("[data-close]").addEventListener("click", () => ov.remove());
   ov.querySelector("#btnComptaPdfFirst").addEventListener("click", () => { ov.remove(); exportPointagePdf(); });
   sendBtn.addEventListener("click", async () => {
-    sendBtn.disabled = true;
+    if (!chk.checked || sendBtn.disabled) return;
+    sendBtn.disabled = chk.disabled = true;
     try {
-      await setDoc(doc(db, "clotures_pointage", ptMonth), {
-        ym: ptMonth, valide_par: currentUser.email, valide_le: serverTimestamp(),
-        destinataire: comptaEmail, totaux: { joursTrav: T.joursTrav, deplacements: T.deplacements, worked: T.worked, abs: T.abs }
-      });
-    } catch (err) { console.error("cloture:", err); }
+      if (dejaClos) {
+        const verification = await getDocFromServer(doc(db, "clotures_pointage", ym));
+        if (!verification.exists() || cleStable(verification.data()) !== cleStable(dejaClos))
+          throw new Error("Clôture modifiée. Rouvrez le relevé.");
+      } else {
+        await confirmer(cloturerMois(etat, T, sums));
+      }
+    } catch (err) {
+      console.error("cloture:", err);
+      chk.disabled = sendBtn.disabled = false;
+      return toast("Clôture non confirmée. Aucun mail préparé. " + (err.code || err.message), "error");
+    }
     const subj = `A2CIM - Relevé de présence et déplacements - ${monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)}`;
-    const recapLines = sums.map((s) => `- ${s.tech} : ${fmtH(s.joursTrav)} j travaillés (${fmtH(s.joursNormaux)} j normaux, ${s.deplacements} déplacement(s)), ${fmtH(s.worked)} h, absences : ${absDays(s.abs)} j`).join("\n");
+    const recapLines = (dejaClos?.sommes || sums).map((s) => `- ${s.tech} : ${fmtH(s.joursTrav)} j travaillés (${fmtH(s.joursNormaux)} j normaux, ${s.deplacements} déplacement(s)), ${fmtH(s.worked)} h, absences : ${absDays(s.abs)} j`).join("\n");
+    const bilan = dejaClos?.totaux || T;
     const body = [
       `Bonjour,`,
       ``,
@@ -3061,25 +3512,23 @@ function openComptaEmailModal() {
       `RÉCAPITULATIF PAR TECHNICIEN :`,
       recapLines,
       ``,
-      `TOTAL ÉQUIPE : ${fmtH(T.joursTrav)} j travaillés | ${T.deplacements} déplacement(s) | ${fmtH(T.worked)} h | Absences : ${absDays(T.abs)} j`,
+      `TOTAL ÉQUIPE : ${fmtH(bilan.joursTrav)} j travaillés | ${bilan.deplacements} déplacement(s) | ${fmtH(bilan.worked)} h | Absences : ${absDays(bilan.abs)} j`,
       ``,
-      `(Pièce jointe à annexer : Presence_${ptMonth}.pdf)`,
       ``,
       `Cordialement,`,
       `Service SAV A2CIM`
     ].join("\n");
     window.location.href = `mailto:${encodeURIComponent(comptaEmail)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
     ov.remove();
-    toast(`Mois ${monthLabel} clôturé et verrouillé.`, "success");
+    toast(`Mois ${monthLabel} clôturé. Joignez le PDF et envoyez le brouillon depuis votre messagerie.`, "success");
   });
 }
 
 
 // ---------------------------------------------------------------------
-// IMPRESSION PDF DIRECTE DEPUIS L'HISTORIQUE (PORTAIL CLIENT)
-// ---------------------------------------------------------------------
-function printArchivedFiche(id) {
-  const h = historiqueDB.find((x) => x.id === id); if (!h) return;
+// Modèle client d'origine, unique pour le papier et le téléchargement.
+// L'affaire et les informations de gestion ne figurent jamais sur l'imprimé.
+function remplirFicheSAV(h) {
   const fmt = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`; };
   const fmtFull = (s) => { const d = parseLocal(s); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
   const [dT, hT] = String(h.date_tirage || "").split(" ");
@@ -3094,7 +3543,7 @@ function printArchivedFiche(id) {
   $("p_ref").innerText = h.reference_intervention || "";
   $("p_date").innerText = h.date_intervention ? fmt(h.date_intervention) : "";
   $("p_date_tirage").innerText = dT ? fmt(dT) : "";
-  $("p_heure_tirage").innerText = hT || "";
+  $("p_heure_tirage").innerText = hT ? "à "+hT : "";
   $("p_client").innerText = h.client || "";
   $("p_machine").innerText = h.machine || "";
   $("p_ref_machine").innerText = h.machine || "";
@@ -3118,35 +3567,65 @@ function printArchivedFiche(id) {
   $("p_realise_par").innerText = allTechs;
   $("p_somme_reporter").innerText = h.total_temps || "0,00";
 
-  const estLines = travaux.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 90)), 0) + techs.length * 2;
-  const flow = estLines > 32;
-  document.querySelector(".print-only").classList.toggle("print-flow", flow);
-  document.body.classList.toggle("print-flow-body", flow);
-  $("p_page").textContent = flow ? "Page : 1 (suite page suivante)" : "Page : 1";
-
-  const originalTitle = document.title;
-  document.title = `Fiche_${String(h.numero_fisav || "SAV").replace(/[^a-zA-Z0-9]/g, "_")}_${String(h.client || "").replace(/[^a-zA-Z0-9]/g, "_")}`;
-  window.addEventListener("afterprint", () => { document.title = originalTitle; }, { once: true });
-  setTimeout(() => window.print(), 250);
+  $("p_page").innerText = "Page : 1";
 }
 
+async function telechargerFicheSAV(h) {
+  if(!h)throw Error("Fiche introuvable.");
+  const media=await pro68.readImages(h);
+  remplirFicheSAV(h);
+  const tirage=await Atelier.papier(media?.signature);
+  await Atelier.pdf(h,tirage);
+}
+
+async function printArchivedFiche(id) {
+  const h=historiqueDB.find(x=>x.id===id);
+  if(!h)return;
+  try{
+    const media=await pro68.readImages(h);
+    remplirFicheSAV(h);
+    const tirage=await Atelier.papier(media?.signature);
+    tirage.classList.add("imprimerSav");
+    const originalTitle=document.title;
+    document.title="Fiche_"+String(h.numero_fisav||"SAV").replace(/[^a-zA-Z0-9]/g,"_");
+    window.addEventListener("afterprint",()=>{tirage.remove();document.title=originalTitle},{once:true});
+    window.print();
+  }catch(e){alert(e.message)}
+}
 
 async function unlockPointageMonth() {
   if (!isAdmin) return;
   if (!confirm(`Déverrouiller le mois ${ptMonth} pour autoriser de nouvelles modifications ?`)) return;
-  await safe(() => deleteDoc(doc(db, "clotures_pointage", ptMonth)), `Mois ${ptMonth} déverrouillé.`);
+  const ym = ptMonth, ref = doc(db, "clotures_pointage", ym);
+  const journal = doc(collection(db, "journal_clotures"));
+  await safe(() => runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists() || cleStable(snap.data()) !== cleStable(ptClotures[ym]))
+      throw new Error("État de clôture modifié. Rechargez le relevé.");
+    tx.set(journal, { ym, action: "reouverture", auteur: currentUser.uid, date: serverTimestamp(), precedente: snap.data() });
+    tx.delete(ref);
+  }), `Mois ${ym} déverrouillé.`);
 }
 
 async function exportFullBackupJson() {
   if (!isAdmin) return;
   toast("Préparation de la sauvegarde JSON…");
-  const cols = ["clients", "kits", "hypertherm", "interventions", "historique_interventions", "taches", "pointage", "feries", "clotures_pointage", "settings"];
-  const dump = { exported_at: new Date().toISOString(), exported_by: currentUser.email, version: "v66", collections: {} };
+  const btn = $("btnExportJsonBackup");
+  if (btn) btn.disabled = true;
+  const dump = { format: "gmao-a2cim/68", exported_at: new Date().toISOString(), exported_by: currentUser.email,
+    profilsInclus: false, collections: {}, comptes: {} };
   try {
-    for (const name of cols) {
-      const snap = await getDocs(collection(db, name));
-      dump.collections[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!navigator.onLine) throw new Error("Connexion requise pour la sauvegarde.");
+    await confirmer(waitForPendingWrites(db));
+    for (const name of COLLECTIONS) {
+      const ref = name === "passages" ? collectionGroup(db, name) : collection(db, name);
+      const docs = [];
+      for await (const page of pagesServeur(ref, 250))
+        docs.push(...page.map(d => ({ path: d.ref.path, data: encoder(d.data(), Timestamp) })));
+      dump.collections[name] = docs;
+      dump.comptes[name] = docs.length;
     }
+    verifierExport(dump);
     const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `GMAO_A2CIM_backup_${localDateStr()}.json`;
@@ -3154,6 +3633,7 @@ async function exportFullBackupJson() {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     toast("Sauvegarde JSON téléchargée.", "success");
   } catch (err) { console.error("backup:", err); toast("Sauvegarde échouée : " + (err.code || err.message), "error"); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function openAdminSettingsModal() {
@@ -3167,7 +3647,7 @@ function openAdminSettingsModal() {
       <div><h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-sliders text-brand-600 mr-2"></i>Paramètres &amp; Sauvegarde</h3><p class="text-xs text-slate-500 mt-0.5">Réservé à l'administrateur A2CIM</p></div>
       <button type="button" data-close class="text-slate-400 hover:bg-slate-100 w-8 h-8 rounded-full"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <form id="formAdminSettings" class="space-y-4">
+    <form id="formAdminSettings" class="space-y-4"><label class="block text-sm font-bold">Ajouter des techniciens<input name="ajout68" class="a-input" placeholder="Noms séparés par une virgule"></label><small>Utilisez les noms des profils Firebase. Aucun compte ne sera créé.</small>
       <div>
         <label class="block text-xs font-bold text-slate-600 mb-1">Email de la comptabilité</label>
         <input type="email" name="compta_email" required value="${esc((appSettings && appSettings.compta_email) || "compta@a2cim.net")}" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
@@ -3180,8 +3660,8 @@ function openAdminSettingsModal() {
       <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-sm">Enregistrer les paramètres</button>
     </form>
     <div class="border-t pt-4 space-y-2">
-      <p class="text-xs font-bold text-slate-600">Sauvegarde complète de la base Firestore</p>
-      <p class="text-xs text-slate-500">Exporte en un clic toutes les collections (clients, parc, interventions, fiches, présence, tâches) au format JSON.</p>
+      <p class="text-xs font-bold text-slate-600">Sauvegarde des données métier</p>
+      <p class="text-xs text-slate-500">Exporte les données métier, passages et compteurs au format JSON, hors profils et comptes de connexion.</p>
       <button type="button" id="btnExportJsonBackup" class="w-full py-2.5 bg-slate-900 hover:bg-black text-white font-bold rounded-xl text-sm"><i class="fa-solid fa-file-export mr-2"></i>Exporter sauvegarde JSON</button>
     </div>
   </div>`;
@@ -3194,7 +3674,10 @@ function openAdminSettingsModal() {
     const email = String(fd.get("compta_email") || "").trim();
     if (!email) return;
     const etudes_samedi = fd.getAll("etudes_samedi");
-    await safe(() => setDoc(doc(db, "settings", "general"), { compta_email: email, etudes_samedi, maj: serverTimestamp(), maj_par: currentUser.email }, { merge: true }), "Paramètres enregistrés.");
+    const ajout=String(fd.get("ajout68")||"").trim().toUpperCase().split(/[,\n]+/).map(n=>n.trim()).filter(Boolean);
+    if(ajout.some(n=>!nomTech68(n)))return alert("Indiquez des noms de 2 à 40 lettres, séparés par une virgule.");
+    const extra=ajout.length ? {equipe68:arrayUnion(...ajout)} : {};
+    await safe(() => setDoc(doc(db, "settings", "general"), { ...extra, compta_email: email, etudes_samedi, maj: serverTimestamp(), maj_par: currentUser.email }, { merge: true }), "Paramètres enregistrés.");
     ov.remove();
   });
 }
@@ -3206,6 +3689,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const { act, client, machine, id, key, ref, nom } = el.dataset;
+  if(!isAdmin&&['zone-new','del-machine','edit-machine','del-client','del-ht','dossier-delete','dossier-restore','dossier-affaire','edit-affaire','admin-settings'].includes(act))return;
   switch (act) {
     case "kit": return window.ouvrirModalKit(client, machine);
     case "del-machine": return supprimerMachineParc(id, machine);
@@ -3215,7 +3699,7 @@ document.addEventListener("click", (e) => {
     case "open-intv": window.fermerModalGroupe(); return ouvrirActionModal(id);
     case "fiche-globale": return redigerFicheGlobaleTerminee(key);
     case "rm-tech": return el.closest(".tech-row").remove();
-    case "logout": return logout();
+    case "logout": return pro68 ? pro68.logout() : logout();
     case "open-fiche": return openFiche(id);
     case "print-fiche": return printArchivedFiche(id);
     case "new-fiche": return newFiche();
@@ -3285,3 +3769,486 @@ document.addEventListener("submit", async (e) => {
 // SERVICE WORKER
 // ---------------------------------------------------------------------
 // (le service worker est enregistré en haut du fichier, avant la connexion)
+
+// V68 · Pilotage et suivi terrain
+function nomTech68(n){return typeof n==="string"&&/^[\p{L}][\p{L}\p{M} .’'-]{1,39}$/u.test(n)}
+function duree68(x,t=Date.now()){
+ return Math.max(0,Number(x.duree68)||0)+(x.debut68?Math.max(0,Math.floor((t-x.debut68)/1000)):0)
+}
+function classement68(x,jour){
+ if(["Terminé","Archivé"].includes(x.statut))return 3;
+ if(x.statut==="En cours")return 1;
+ return x.statut==="En retard"||(!x.multiJours&&x.date<jour)?2:0;
+}
+async function deplacer68(x,date,technicien){
+ if(!isAdmin||!navigator.onLine)throw Error("Replanification réservée au responsable en ligne.");
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<localDateStr()||!parseTechList(technicien).length)throw Error("Vérifiez le jour et les techniciens.");
+ if(x.date===date&&x.technicien===technicien)return;
+ const id=recurrenceId(x.client,x.machine,date,x.type);
+ await runTransaction(db,async tx=>{
+  const ref=doc(db,'interventions',x.id),snap=await tx.get(ref),old=snap.data();
+  if(!old||old.multiJours||!['Planifié','En retard'].includes(old.statut)||old.date!==x.date||affectationEquipe(old.technicien)!==affectationEquipe(x.technicien)||old.client!==x.client||old.machine!==x.machine||old.type!==x.type)throw Error("Intervention modifiée ou déjà commencée. Actualisez le planning.");
+  const target=x.date===date?ref:doc(db,'interventions',id);
+  if(target!==ref && (await tx.get(target)).exists())throw Error("Une intervention existe déjà pour cette date.");
+  for(const month of new Set([old.date.slice(0,7),date.slice(0,7)])){
+    const verrou=(await tx.get(doc(db,'clotures_pointage',month))).data();
+    if(verrou)throw Error("Mois clôturé.");
+  }
+  const points=await Promise.all(TECHS.map(t=>tx.get(doc(db,'pointage',idJourTech(old.date,t)))));
+  if(old.fichePointage || points.some(p=>(p.data()?.entrees||[]).some(e=>e.interventionId===x.id||e.sourceId==='cur_'+x.id||(old.sourcePointage&&e.sourceId===old.sourcePointage))))throw Error("Cette intervention est déjà pointée. Vérifiez la présence avant de la modifier.");
+  const changes={date,technicien,statut:"Planifié",replanifieLe:serverTimestamp()};
+  if(old.sourcePointage?.startsWith("cur_parc_"))changes.sourcePointage="cur_parc_"+recurrenceId(x.client,date);
+  if(target===ref)tx.update(ref,changes);
+  else{tx.set(target,{...old,...changes});tx.delete(ref)}
+ });
+}
+async function minuter68(id,op){
+ if(!isStaff || !navigator.onLine)throw Error("Connexion requise pour le chronomètre partagé.");
+ const ref=doc(db,"interventions",id);
+ await runTransaction(db,async tx=>{
+  const x=(await tx.get(ref)).data();
+  if(!x||x.multiJours||!['En cours','Planifié','En retard'].includes(x.statut))throw Error("Cette intervention n’est plus disponible.");
+  if(op==='pause'&&!x.debut68||op==='start'&&x.debut68)throw Error("Le chronomètre a déjà changé.");
+  const fin=op==='stop'?{finSav:acteurSav(),suite_a_planifier:!isAdmin&&!!x.frequence&&x.frequence!=='Ponctuel'}:{};
+  tx.update(ref,{...fin,statut:op==='stop'?'Terminé':'En cours',duree68:duree68(x),debut68:op==='start'?Date.now():0});
+ });
+}
+if(window.Atelier)pro68=initialiser68();
+function initialiser68(){
+ const ui=$("p68"),pref=k=>"a68_"+currentUser.uid+"_"+k,arts=["Planifiées","En cours","En retard","Terminées"];
+ const palette=["#235cb2","#7243ac","#ac5512","#16785a","#bb2446","#117089","#5653b3","#4b637a"];
+ const call=(a,txt,n="",extra="")=>'<button type="button" class="a-btn '+extra+'" data-p="'+a+'" data-n="'+esc(n)+'">'+txt+'</button>';
+ const empty='<p class="a-muted">Aucun résultat pour cette sélection.</p>';
+ const dotColor=x=>palette[TECHS.indexOf(parseTechList(x.technicien)[0])%palette.length];
+ const dateTxt=d=>d?parseLocal(d).toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):"";
+ const day=i=>{const d=new Date();d.setDate(d.getDate()+i);return localDateStr(d)};
+ const staffMine=x=>parseTechList(x.technicien).includes(myTech);
+ let range=isStaff?'week':'today',mine=userRole==='tech'&&!!myTech,planning="",lastState=null,waiting=false;
+ function drawer(title,html){
+  ui.innerHTML='<div class="a-drawer"><div class="a-title"><h2>'+esc(title)+'</h2>'+call('close','Fermer')+'</div>'+html+'</div>';
+  if(!ui.open)ui.showModal();ui.scrollTop=0;
+ }
+ ui.onclick=e=>{if(e.target===ui)ui.close()};
+ function equipe(names=[]){
+  const first=document.querySelector('input[name="tech"]');
+  for(const n of Array.isArray(names)?names.map(nomEquipe):[]){
+   if(!nomTech68(n)||TECHS.includes(n)||!first)continue;
+   TECHS.push(n);
+   const row=first.closest("label").cloneNode(true);
+   row.querySelector("input").checked=false;row.querySelector("input").value=n;row.querySelector("span").textContent=n;
+   first.closest("label").parentElement.append(row);
+  }
+  if(userRole==="tech"&&profil.nom){
+    const match=TECHS.find(t=>t.toLowerCase()===profil.nom.trim().toLowerCase());
+    if(match&&match!==myTech){myTech=match;mine=true}
+  }
+  renderTodo();refresh();updateCalendarEvents();
+ }
+ function online(){
+  $("etatSync").textContent=!navigator.onLine?"Hors ligne":waiting?"En attente":lastState?.fromCache?"Cache local":lastState?"En ligne":"Connexion…";
+  $("etatSync").classList.toggle("hors",!navigator.onLine||waiting||!!lastState?.fromCache);
+ }
+ function view(k){
+  document.querySelector('main').scrollTop=0;
+  if(k==='dashboard')refresh();
+  document.body.dataset.vue=k;
+  if(addBtn){if(k==='dashboard')$('dashAdd').append(addBtn);else document.querySelector('.a-head').append(addBtn)}
+ 
+ }
+ function listed(list){
+  return list.map(x=>call("open",'<div><strong>'+esc(x.client)+'</strong><small>'+esc(x.machine)+' · '+esc(dateTxt(x.date))+'</small></div><span>'+esc(x.sousType||x.type)+'</span>',x.id,"a-row")).join("")||empty;
+ }
+ const selection=()=>allInterventions.filter(x=>!mine||staffMine(x));
+ function dataset(){
+  const n=(new Date().getDay()+6)%7;
+  const dates=range==='today'?[day(0)]:range==='week'?Array.from({length:7},(_,i)=>day(i-n)):null;
+  return [...selection(),...archivedInterventions.filter(x=>!mine||staffMine(x))].filter(x=>dates?dates.includes(x.date):x.date?.slice(0,7)===day(0).slice(0,7))
+ }
+ const warning=x=>classement68(x,day(0))===2;
+ const due=x=>x.type==='Préventif'&&x.date>=day(0)&&x.date<=day(7)&&classement68(x,day(0))===0;
+ function notices(){
+  const a=selection();return a.filter(x=>warning(x)||due(x)||x.date===day(0)&&classement68(x,day(0))!==3);
+ }
+ const correctionsSav=()=>isAdmin?historiqueDB.filter(h=>h.modifie_le&&h.modifie_uid!==currentUser.uid).sort((a,b)=>b.modifie_le.seconds-a.modifie_le.seconds).slice(0,30):[];
+ const nonLuesSav=()=>correctionsSav().filter(h=>h.modifie_le.seconds*1000+Math.floor((h.modifie_le.nanoseconds||0)/1e6)>Number(ls.get(pref('fichesLues'))||0));
+ const suitesSav=()=>isAdmin?[...allInterventions,...archivedInterventions].filter(t=>t.suite_a_planifier===true):[];
+ function badgeSav(){
+  const nb=notices().length+nonLuesSav().length+suitesSav().length;
+  $('alertsN').textContent=nb||'';
+  $('svBell').title=nb?nb+' notifications':'Notifications';
+ }
+ function alertesSav(){
+   if(!isAdmin)return '';
+   const dossiers=suitesSav(),list=correctionsSav();
+   const actions=dossiers.map(x=>call('suiteSav',esc(x.client)+' · '+esc(x.machine)+'<small>Planifier la prochaine visite</small>',x.id,'a-row')).join('');
+   const corrections=list.map(h=>call('traceSav','<div><strong>'+esc(h.numero_fisav)+' · '+esc(h.client)+'</strong><small>Modifiée par '+esc(h.modifie_nom||h.modifie_par)+' · '+esc(dateActionSav(h.modifie_le))+'</small></div>',h.id,'a-row')).join('');
+   if(list.length)ls.set(pref('fichesLues'),String(list[0].modifie_le.seconds*1000+Math.floor((list[0].modifie_le.nanoseconds||0)/1e6)));
+   badgeSav();
+   return (actions?'<h3>Visites à planifier</h3>'+actions:'')+(corrections?'<h3>Fiches modifiées</h3>'+corrections:'');
+ }
+ function prioritesSav(){
+   if(isAdmin){
+     const n=suitesSav().length,m=nonLuesSav().length;
+     const actions=[n?(n+' visite'+(n>1?'s':'')+' à planifier'):'',m?(m+' fiche'+(m>1?'s modifiées':' modifiée')):''].filter(Boolean);
+     return actions.length?call('bell',ico('Bell')+esc(actions.join(' · '))+ico('ChevronRight'),'','sv-reminder'):'';
+   }
+   if(isClient)return '';
+   const own=allInterventions.filter(staffMine),urgent=own.filter(warning),todo=own.filter(x=>x.statut==='Terminé');
+   const dueNow=own.filter(x=>x.date===day(0)&&classement68(x,day(0))!==3);
+   return '<div class="sv-brief">'+[['today','Aujourd’hui',dueNow],['urgent','En retard',urgent],['write','À rédiger',todo]].map(([k,l,a])=>call('prioriteSav','<b>'+a.length+'</b> '+l,k,'sv-priority')).join('')+'</div>';
+ }
+
+ const ico=n=>'<svg class="i-sav" aria-hidden="true"><use href="#sav-'+n+'"></use></svg>';
+ let tabSAV='all',pageSAV=0,statSAV=-1;
+ const initialsSAV=n=>{
+  const parts=String(n||'').trim().split(/[\s.]+/).filter(Boolean);
+  return (parts[0]?.[0]||'')+(parts.length>1?parts.at(-1)[0]:'');
+ };
+ const portraitSAV=n=>'<span class="sv-avatar tone'+(Math.max(0,TECHS.indexOf(n))%8)+'" title="'+esc(n)+'" aria-label="'+esc(n)+'">'+esc(initialsSAV(n))+'</span>';
+ const orderSAV=(a,b)=>{
+   const priority=x=>userRole==='tech'&&x.date===day(0)&&classement68(x,day(0))!==3?-1:x.statut==='En cours'?0:classement68(x,day(0))===2?1:x.statut==='Terminé'?2:x.statut==='Archivé'?4:3;
+   return priority(a)-priority(b)||String(a.date||"").localeCompare(String(b.date||""))||String(a.client||"").localeCompare(String(b.client||""),'fr');
+ };
+ function panelSAV(list,week,counts,max,delta,focus,cur,today){
+  const station=$('pilotage'),svg=ico;
+  const ranges=[['today','Aujourd’hui'],['week','Semaine'],['month','Mois']];
+  const active=list.filter(t=>t.statut!=='Archivé');
+  const toWrite=active.filter(t=>t.statut==='Terminé');
+  const nav=call('nav','Planning '+svg('ArrowUpRight'),'planning','sv-link');
+  const periods=ranges.map(([k,v])=>call('periodSAV',v,k,'sv-period'+(range===k?' chosen':''))).join('');
+  const bucket=i=>list.filter(t=>classement68(t,today)===i);
+  const stats=arts.map((title,i)=>{
+    const jobs=bucket(i),n=jobs.length;
+    return call('pickSAV','<span class="sv-k-icon">'+svg(['CalendarDays','Timer','TriangleAlert','CircleCheck'][i])+'</span><span class="sv-k-count"><span>'+title+'</span><strong>'+n+'</strong></span><span class="sv-chevron">'+svg('ChevronRight')+'</span>',i,'sv-stat s'+i+(statSAV===i?' chosen':''));
+  }).join('');
+  const tabs=[['all','Toutes',list],['urgent','En retard',bucket(2)],['write','À rédiger',toWrite]];
+  const data=statSAV>=0?bucket(statSAV):(tabs.find(([k])=>k===tabSAV)||tabs[0])[2];
+  const total=data.length,nb=6,last=Math.max(0,Math.ceil(total/nb)-1);
+  pageSAV=Math.max(0,Math.min(pageSAV,last));
+  const table=data.slice().sort(orderSAV).slice(pageSAV*nb,(pageSAV+1)*nb).map(x=>{
+    const techs=parseTechList(x.technicien),cat=classement68(x,today);
+    const techContent=techs.length?techs.slice(0,2).map(portraitSAV).join('')+(techs.length>2?'<small>+'+(techs.length-2)+'</small>':techs.length===1?'<span class="sv-techname">'+esc(techs[0])+'</span>':''):'<span>Équipe</span>';
+    const tag=x.statut==='Archivé'?'Archivée':['Planifiée','En cours','En retard','Terminée'][cat];
+    const label=x.multiJours&&x.sousType==='Installation'?'Installation':x.type;
+    const when=x.date===today?'Aujourd’hui':dateTxt(x.date);
+    return call('open','<span class="sv-job"><span class="sv-client">'+esc(x.client)+'</span><small>'+esc(x.machine)+'</small></span><span class="sv-type">'+esc(label)+'</span><span class="sv-when">'+esc(when)+'</span>'+(isClient?'':'<span class="sv-tech">'+techContent+'</span>')+'<span class="sv-status s'+cat+'"><i></i>'+tag+'</span>'+svg('ChevronRight'),x.id,'sv-line');
+  }).join('');
+  const tabsHTML=tabs.filter(([k])=>!isClient||k!=='write').map(([k,n,a])=>call('tabSAV',n+(k!=='all'?' <em>'+a.length+'</em>':''),k,'sv-tab'+(tabSAV===k&&statSAV<0?' chosen':''))).join('');
+  const step=(n,icon,caption,disabled)=>'<button type="button" class="sv-step" data-p="pgSAV" data-n="'+n+'" aria-label="'+caption+'" '+(disabled?'disabled':'')+'>'+svg(icon)+'</button>';
+  const tableTitle=statSAV<0?'Interventions':arts[statSAV];
+  const teamMode=userRole==='tech'&&myTech?'<div class="sv-periods sv-mode">'+call('scopeSav','Mes interventions','mine','sv-period'+(mine?' chosen':''))+call('scopeSav','Toute l’équipe','all','sv-period'+(!mine?' chosen':''))+'</div>':'';
+  const head='<div class="sv-controls">'+teamMode+'<div class="sv-periods">'+periods+'</div></div>';
+  const tableHTML='<section class="sv-panel sv-table'+(isClient?' sv-clientmode':'')+'"><div class="sv-tabletop"><h3>'+tableTitle+' <small>'+total+'</small></h3>'+nav+'</div><div class="sv-tabs">'+tabsHTML+(statSAV>=0?call('tabSAV','Tout afficher','all','sv-clear'):'')+'</div><div class="sv-line sv-cols"><span>Client / Machine</span><span class="sv-type">Type</span><span class="sv-when">Date</span>'+(isClient?'':'<span class="sv-tech">Technicien</span>')+'<span>Statut</span><span></span></div>'+(table||'<div class="sv-empty">'+svg('CalendarCheck2')+'<b>Aucune intervention</b><span>Modifiez la période ou le filtre.</span></div>')+'<div class="sv-page"><span>'+(total?(pageSAV*nb+1)+' – '+Math.min((pageSAV+1)*nb,total)+' sur '+total:'0 résultat')+'</span><div>'+step(-1,'ChevronLeft','Page précédente',pageSAV===0)+step(1,'ChevronRight','Page suivante',pageSAV===last)+'</div></div></section>';
+  const k=focus?classement68(focus,today):null;
+  const focusHTML='<section class="sv-focus">'+(focus?
+    '<div class="sv-focus-top"><span class="sv-live"><i></i>'+['Prochaine visite','En cours','En retard','Terminée'][k]+'</span>'+(!isClient&&cur?timer(cur):'<strong>'+dateTxt(focus.date)+'</strong>')+'</div><div class="sv-focus-title"><h3>'+esc(focus.client)+'</h3><p>'+esc(focus.machine)+'</p></div>'+call('open','Ouvrir l’intervention '+svg('ArrowRight'),focus.id,'sv-focus-go'):
+    '<h3>Planning à jour</h3>'+call('nav','Voir le planning '+svg('ArrowRight'),'planning','sv-focus-go'))+'</section>';
+  const graph=week.map((d,i)=>call('date','<b>'+counts[i]+'</b><i style="height:'+Math.max(3,Math.round(78*counts[i]/max))+'px"></i><span>'+['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'][i]+'</span>',d,d===today?'sv-today':'')).join('');
+  const chartHTML='<section class="sv-panel sv-activity"><div class="sv-chart-title"><h3>Activité de la semaine</h3><b>'+counts.reduce((n,v)=>n+v,0)+'</b></div><p>'+(delta>0?'+':'')+delta+' par rapport à la semaine passée</p><div class="sv-bars">'+graph+'</div></section>';
+  let team='';
+  if(isAdmin){
+   const jobs=TECHS.map(n=>list.filter(x=>classement68(x,today)!==3&&parseTechList(x.technicien).includes(n)).length);
+   const peak=Math.max(1,...jobs);
+   const statutDuJour=n=>{
+    const affectees=allInterventions.filter(t=>parseTechList(t.technicien).includes(n));
+    if(affectees.some(t=>t.statut==='En cours'))return 'En intervention';
+    if(affectees.some(t=>t.date===today&&classement68(t,today)!==3))return 'Visite prévue ce jour';
+    return 'Aucune visite ce jour';
+   };
+   team='<section class="sv-panel sv-load"><div class="sv-tabletop"><h3>Charge de l’équipe</h3><span>Interventions ouvertes</span></div><div class="sv-teamgrid">'+TECHS.map((n,i)=>call('work',portraitSAV(n)+'<span class="sv-worker"><span>'+esc(n)+'<b>'+jobs[i]+'</b></span><small>'+statutDuJour(n)+'</small><i><em style="width:'+jobs[i]/peak*100+'%"></em></i></span>',n,'sv-member')).join('')+'</div></section>';
+  }
+  $('dashActions').innerHTML=head;
+  station.innerHTML=prioritesSav()+'<div class="sv-stats">'+stats+'</div><div class="sv-content"><div class="sv-side">'+focusHTML+chartHTML+'</div>'+tableHTML+'</div>'+team;
+  station.parentElement.lastElementChild.hidden=true;
+  for(const b of document.querySelectorAll('.sv-stat,.sv-tab,.sv-period'))b.setAttribute('aria-pressed',String(b.classList.contains('chosen')));
+ }
+ function shellSAV(){
+  const userTitle=isAdmin?titreInterne:isClient?myClientName:myTech||profil.nom||'Technicien';
+  const tablet=matchMedia('(min-width:768px) and (max-width:1060px)');
+  const compact=()=>tablet.matches?ls.get('navTablet')!=='0':ls.get('navCompact')==='1';
+  const aside=document.querySelector('body>aside');
+  const applyCompact=v=>{
+    document.body.classList.toggle('savCompact',v);
+    document.body.classList.toggle('svExpanded',!v);
+    $('svCollapse').setAttribute('aria-label',v?'Développer le menu':'Réduire le menu');
+    $('svCollapse').title=v?'Développer le menu':'Réduire le menu';
+    $('svCollapse').innerHTML=ico(v?'PanelLeftOpen':'PanelLeftClose');
+    if(fullCalendarInstance)setTimeout(()=>fullCalendarInstance?.updateSize(),180);
+  };
+  $('svCollapse').onclick=()=>{const v=!document.body.classList.contains('savCompact');ls.set(tablet.matches?'navTablet':'navCompact',v?'1':'0');applyCompact(v)};
+  applyCompact(compact());tablet.addEventListener('change',()=>applyCompact(compact()));
+  $('svAccount').innerHTML=esc(initialsSAV(userTitle).toUpperCase());
+  $('svAccount').title=userTitle;
+  $('svSubtitle').textContent=userTitle;
+  aside.querySelectorAll('.sv-label').forEach(h=>{
+   let q=h.nextElementSibling,ok=false;
+   while(q&&!q.matches('.sv-label')){if(q.matches('.nav-link:not(.hidden)'))ok=true;q=q.nextElementSibling}
+   h.hidden=!ok;
+  });
+  document.addEventListener('keydown',e=>{
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!ui.open&&!document.querySelector('dialog[open]')){
+     e.preventDefault();lookup();
+   }
+  });
+  $('svFind').onclick=()=>setTimeout(()=>$('seek68')?.focus(),30);
+  document.body.dataset.vue='dashboard';if(addBtn)$('dashAdd').append(addBtn);
+  const fiche=$('view-fiches');
+  const editor=fiche.querySelector('#ficheEditBanner + div');
+  if(editor){
+   editor.classList.add('sv-editor');
+   const parts=[...editor.children],left=document.createElement('div'),right=document.createElement('div');
+   left.className='sv-writing';right.className='sv-proof';
+   const box=(title,nodes,cl='')=>{
+    const node=document.createElement('section');node.className='sv-formblock '+cl;
+    if(title)node.innerHTML='<h3>'+title+'</h3>';
+    for(const i of nodes)if(parts[i])node.append(parts[i]);
+    return node;
+   };
+   left.append(box('Identification',[1,2,3]),box('Intervention',[4,5,6,7]));
+   right.append(box('',[0],'sv-ocr'),box('',[8],'sv-attach'),box('',[9],'sv-submit'));
+   editor.append(left,right);
+  }
+ }
+ shellSAV();
+
+ let firstSnapshot=true,known=new Set(),lastDate=day(0);
+ function refresh(snapshot){
+  if(snapshot){
+   lastState=snapshot.metadata;waiting=!!lastState?.hasPendingWrites;
+
+   if(location.hash==='#notifications'&&!snapshot.metadata?.fromCache){history.replaceState(null,'',location.pathname);document.querySelector('[data-p="bell"]').click()}
+   const assigned=allInterventions.filter(staffMine),now=new Set(assigned.map(x=>x.id));
+   if(!firstSnapshot&&assigned.some(x=>!known.has(x.id)))alertDevice('Nouvelle affectation dans le planning.');
+   if(!snapshot.metadata?.fromCache){known=now;firstSnapshot=false}
+  }
+  online();badgeSav();
+  const list=dataset(),today=day(0),cur=selection().find(x=>x.statut==="En cours"&&!x.multiJours);
+  const week=Array.from({length:7},(_,i)=>day(i-(new Date().getDay()+6)%7));
+  const all=[...selection(),...archivedInterventions.filter(x=>!mine||staffMine(x))];
+  const counts=week.map(d=>all.filter(x=>x.date===d).length),max=Math.max(...counts,1);
+  const prev=week.map(d=>{const t=parseLocal(d);t.setDate(t.getDate()-7);return localDateStr(t)});
+  const delta=counts.reduce((s,n)=>s+n,0)-all.filter(x=>prev.includes(x.date)).length;
+  const focus=cur||(userRole==='tech'&&selection().find(x=>x.date===today&&classement68(x,today)!==3))||selection().find(warning)||selection().find(x=>x.date>=today&&classement68(x,today)===0);
+  $("dashSub").textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  panelSAV(list,week,counts,max,delta,focus,cur,today);
+  $("legende68").innerHTML=isClient?'':'<div class="a-team">'+call('team','Tous')+TECHS.map((n,i)=>call("team",'<i style="background:'+palette[i%8]+'"></i>'+esc(n),n,planning===n?'a-selected':'')).join('')+'</div>';
+  tick();
+ }
+ const timer=x=>'<strong data-time68="'+esc(x.id)+'"></strong>';
+ function tick(){
+  document.querySelectorAll("[data-time68]").forEach(el=>{
+   const t=allInterventions.find(x=>x.id===el.dataset.time68);if(!t)return;
+   const s=duree68(t);el.textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(p2).join(':');
+  });
+ }
+ function action(x){
+  $("a-clock").innerHTML='';
+  if(!isStaff||!x||x.multiJours)return;
+  $("btnSetEnCours").textContent="Démarrer";
+  if(x.statut==='En retard')$("btnSetEnCours").style.display="block";
+  if(x.statut==="En cours")$("a-clock").innerHTML='<div class="a-title">'+timer(x)+call(x.debut68?'pause':'start',x.debut68?'Pause':'Reprendre',x.id)+'</div>';
+  if(isAdmin&&['Planifié','En retard'].includes(x.statut))$("a-clock").innerHTML=call("move","Déplacer ou réaffecter",x.id);
+  if(x.statut==='Terminé')$("a-clock").innerHTML=call('write','Préparer la fiche SAV',x.id);
+  tick();
+ }
+ function readOnly(id){
+  const x=allInterventions.find(x=>x.id===id);
+  if(x)drawer(x.client,'<h3>'+esc(x.machine)+'</h3><p class="a-muted">'+esc(x.type)+' · '+dateTxt(x.date)+' · '+esc(x.statut)+'</p>'+call("nav","Fiches SAV","historique"));
+ }
+ function reschedule(x,day=x.date){
+  if(!isAdmin||!x)return;
+  fermerActionModal();
+  drawer("Modifier le planning",'<h3>'+esc(x.client)+' · '+esc(x.machine)+'</h3><label>Nouvelle date<input class="a-input" id="jour68" type="date" value="'+esc(day)+'" min="'+localDateStr()+'"></label><div class="a-list">'+TECHS.map(t=>'<label><input type="checkbox" value="'+esc(t)+'" '+(parseTechList(x.technicien).includes(t)?'checked':'')+'> '+esc(t)+'</label>').join('')+'</div>'+call("saveMove","Enregistrer",x.id,"a-red"));
+ }
+ function move(info){const date=info.event.startStr.slice(0,10);info.revert();const x=allInterventions.find(x=>x.id===info.event.id);if(x)reschedule(x,date)}
+ const timeId=setInterval(()=>{tick();if(lastDate!==day(0)){lastDate=day(0);refresh();if(notices().length)alertDevice('Des échéances sont à vérifier.')}},1000);
+ function alertDevice(message){
+  if(!isStaff)return;
+  toast(message,'info');
+  if(!cloud68&&ls.get(pref("alert"))==="oui"&&globalThis.Notification?.permission==="granted"&&navigator.serviceWorker)navigator.serviceWorker.ready.then(sw=>sw.showNotification('A2CIM SAV',{body:message,tag:'a2cim-sav',icon:'icon-192.png'})).catch(()=>{});
+ }
+ async function token(c,m){
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([c.id,m])));
+  return Array.from(new Uint8Array(hash).slice(0,14),b=>b.toString(16).padStart(2,'0')).join('');
+ }
+ let prevQR='';
+ async function scan(){
+  if(!location.hash.startsWith('#machine=')||prevQR===location.hash||!clientsCache.length)return;
+  const wanted=location.hash.slice(9);
+  for(const c of clientsCache)for(const m of c.machines)if(await token(c,m)===wanted){prevQR=location.hash;return machine(c,m)}
+  toast("Machine indisponible pour ce profil.","info");
+ }
+ window.addEventListener('hashchange',()=>{prevQR='';scan()});
+ async function machine(c,m){
+  if(!c||!c.machines.includes(m))return;
+  drawer(m,'<b>'+esc(c.nom)+'</b><div class="a68-qr" id="q68"></div><h3>Interventions</h3>'+listed(allInterventions.filter(x=>x.client===c.nom&&x.machine===m))+'<h3>Fiches SAV</h3><div id="past68">Chargement…</div>');
+  const q=$('q68'),out=$("past68");
+  await Atelier.ticket(q,await token(c,m));
+  if(isStaff)await chargerHistorique();
+  const ids=new Set(archivedInterventions.filter(x=>x.client===c.nom&&x.machine===m).map(x=>x.id));
+  out.innerHTML=historiqueDB.filter(x=>x.client===c.nom&&(x.machine===m||x.interventions_ids?.some(i=>ids.has(i)))).map(h=>call("pdf",esc(h.numero_fisav)+' · '+dateTxt(h.date_intervention)+' · PDF',h.id,'a-row')).join('')||empty;
+ }
+ // Un brouillon local par compte. Les médias sont écrits avec la fiche dans le même lot.
+ const storage=isStaff?Atelier.vault(pref('fiche')).catch(()=>null):null;
+ const fields=()=>Array.from(document.querySelectorAll('#view-fiches [id^="input_"]'));
+ const techData=()=>Array.from(document.querySelectorAll('.tech-row')).map(e=>[...e.querySelectorAll('input,select')].map(f=>f.value));
+ let images={},busy=()=>false,loaded=true,dirty=false,epoch=0,oldMedia=false;
+ const status=text=>$("brouillon").textContent=text;
+ async function draft(){
+  if(!isStaff||!loaded)return;
+  const record={id:currentFicheId,etape:estEtapeSav,fields:Object.fromEntries(fields().map(el=>[el.id,el.value])),techs:techData(),images:structuredClone(images),oldMedia,ids:[...window.__pendingArchive],date:Date.now()};
+  try{const v=await storage;if(!v)throw Error();await v.save(record);status("Brouillon enregistré sur cet appareil.")}catch{status("Stockage local indisponible. Conservez la page ouverte.")}
+ }
+ function attach(){
+  const active=epoch;
+  busy=Atelier.attachments($("preuves"),images,()=>{if(active===epoch){dirty=true;draft()}});
+ }
+ async function readImages(h){
+  if(!h?.pieces68)return {};
+  const snap=await getDoc(doc(db,"pieces_sav",h.id));
+  if(!snap.exists())throw Error('Pièces indisponibles. Rechargez la fiche en ligne.');
+  return snap.data();
+ }
+ async function media(h){
+  if(!isStaff)return;
+  const version=++epoch;
+  $("preuves").textContent="Chargement…";loaded=false;dirty=false;oldMedia=!!h?.pieces68;
+  try{const data=await readImages(h);if(version!==epoch)return;images=data;loaded=true;attach()}
+  catch(e){if(version===epoch)$("preuves").textContent="Chargement des pièces impossible. Rouvrez la fiche en ligne avant validation."}
+ }
+ async function recover(){
+  const v=await storage,d=await v?.get();
+  if(!d)return alert("Aucun brouillon disponible sur cet appareil.");
+  if(!confirm("Reprendre le brouillon du "+new Date(d.date).toLocaleString('fr-FR')+" et remplacer le formulaire ?"))return;
+  if(d.id&&!historiqueDB.some(h=>h.id===d.id))await chargerHistorique();
+  if(d.id&&!peutCorrigerSav(historiqueDB.find(h=>h.id===d.id)))throw Error("Fiche d’origine indisponible.");
+  fields().forEach(el=>el.value=d.fields[el.id]??'');
+  $("fiche-tech-list").innerHTML=d.techs.map(t=>techRowHTML(...t)).join('');
+  window.__pendingArchive=d.ids;setEditMode(d.id,!!d.etape);
+  reprendreMachineSav(d.id ? historiqueDB.find(h=>h.id===d.id)?.interventions_ids : d.ids);
+  epoch++;images=d.images;oldMedia=!!d.oldMedia;dirty=true;loaded=true;attach();status("Brouillon restauré. Vérifiez les heures avant validation.");
+ }
+ function saved(annexes){
+  oldMedia=!!annexes;dirty=false;
+  storage?.then(v=>v?.remove()).then(()=>status("Fiche enregistrée.")).catch(()=>status("Fiche enregistrée. Brouillon local à supprimer."));
+ }
+ if(isStaff){
+  media();
+  storage.then(v=>v?.get()).then(d=>{if(d)status("Un brouillon est disponible sur cet appareil.")}).catch(()=>{});
+  $("view-fiches").addEventListener("input",e=>{
+   if(!e.target.matches('input:not([type=file]),textarea,select'))return;
+   if(images.signature){delete images.signature;attach();dirty=true;toast("Fiche modifiée. Faites signer à nouveau le client.","info")}
+   draft();
+  });
+  $("view-fiches").addEventListener("click",e=>{
+   if(e.target.closest('[data-act="rm-tech"],[onclick*="addFicheTechnician"]'))setTimeout(()=>{if(images.signature){delete images.signature;attach();dirty=true}draft()},0);
+  });
+ }
+ const night=()=>document.body.classList.toggle("nuit68",ls.get(pref("theme"))==="nuit");
+ night();
+ let cloud68=null;
+ if(isStaff)import("./alertes.js").then(m=>{if(m.cleWebPush)cloud68=m.configurer}).catch(()=>{});
+ navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.a2==='notifications')document.querySelector('[data-p="bell"]').click()});
+ function profile(){
+  const alerts=ls.get(pref("alert"))==="oui";
+  drawer("Mon profil",'<h3>'+esc(profil.nom||myClientName||currentUser.email)+'</h3><div class="a-muted">'+esc(currentUser.email)+' · '+(isAdmin?titreInterne:isClient?"Client":"Technicien")+'</div><div class="a-choices">'+call('theme','Mode '+(document.body.classList.contains("nuit68")?'clair':'sombre'))+(isStaff?call('notify',alerts?'Désactiver les alertes de cet appareil':'Activer les alertes de cet appareil')+(cloud68?call('devices','Retirer mes appareils des alertes à distance'):'')+call('erase','Effacer mon brouillon local'):'')+(isAdmin?call('params','Équipe et paramètres'):'')+call("exit","Se déconnecter","","a-red")+'</div>');
+ }
+ function lookup(){
+  drawer("Recherche",'<input id="seek68" class="a-input" type="search" placeholder="Client, machine, technicien…" aria-label="Rechercher"><div id="found68"></div>');
+  const input=$('seek68');input.oninput=()=>{const q=input.value.trim().toLowerCase();
+   $('found68').innerHTML=listed(selection().filter(x=>[x.machine,x.client,x.technicien,x.affaire].join(" ").toLowerCase().includes(q)).slice(0,60))+
+   (q?clientsCache.flatMap(c=>c.machines.filter(m=>(m+" "+c.nom).toLowerCase().includes(q)).map(m=>'<button class="a-btn a-row" data-p="machine" data-c="'+esc(c.id)+'" data-m="'+esc(m)+'">'+esc(c.nom+' · '+m)+'</button>')).slice(0,50).join(''):'')
+  };input.focus();input.oninput();
+ }
+ async function handle(b){
+  const {p,n,c,m,f}=b.dataset,x=allInterventions.find(i=>i.id===n);
+  switch(p){
+   case "close":ui.close();break;
+   case "account":profile();break;
+   case "params":ui.close();openAdminSettingsModal();break;
+   case "theme":ls.set(pref("theme"),document.body.classList.contains("nuit68")?"jour":"nuit");night();profile();break;
+   case "erase":if(confirm("Supprimer votre brouillon sur cet appareil ?")){await (await storage)?.remove();status("Brouillon effacé.");ui.close()}break;
+   case "exit":return signout68();
+   case "find":lookup();break;
+   case "devices":
+    if(confirm("Retirer tous les appareils de votre compte des alertes distantes ?")){await cloud68("tous");ls.set(pref('alert'),'non');profile()}
+    break;
+   case "notify":{
+    if(ls.get(pref('alert'))==='oui'){await cloud68?.('retirer');ls.set(pref('alert'),'non')}
+    else{
+     if(!window.Notification||!navigator.serviceWorker)throw Error("Alertes système indisponibles sur cet appareil. La cloche reste active.");
+     if(await Notification.requestPermission()!=='granted')throw Error("Autorisation de notification non accordée.");
+     await cloud68?.('inscrire');ls.set(pref('alert'),'oui');alertDevice("Alertes activées sur cet appareil.");
+    }
+    profile();break;
+   }
+   case "periodSAV":range=n;statSAV=-1;tabSAV='all';pageSAV=0;refresh();break;
+   case "tabSAV":statSAV=-1;tabSAV=n;pageSAV=0;refresh();break;
+   case "pgSAV":pageSAV+=Number(n);refresh();break;
+   case "pickSAV":statSAV=statSAV===Number(n)?-1:Number(n);tabSAV='all';pageSAV=0;refresh();break;
+   case "scopeSav":if(userRole==='tech'){mine=n==='mine';pageSAV=0;statSAV=-1;tabSAV='all';refresh()}break;
+   case "prioriteSav":{
+     const own=allInterventions.filter(staffMine);
+     const liste=n==='today'?own.filter(x=>x.date===day(0)&&classement68(x,day(0))!==3):n==='urgent'?own.filter(warning):own.filter(x=>x.statut==='Terminé');
+     drawer(n==='today'?'Mes interventions du jour':n==='urgent'?'Mes retards':'Mes fiches à rédiger',listed(liste));break
+   }
+   case "traceSav":{
+     const h=historiqueDB.find(t=>t.id===n);
+     if(h&&isStaff)drawer('Suivi de la fiche',suiviSav(h));break
+   }
+   case "cloreSav":await cloreDepuisHistorique(historiqueDB.find(t=>t.id===n));break;
+   case "suiteSav":{
+     if(!isAdmin)break;
+     const t=suitesSav().find(v=>v.id===n);
+     if(!t||!confirm("Planifier la prochaine visite "+t.frequence+" pour "+t.client+" · "+t.machine+" ?"))break;
+     await planNextOccurrence(t);
+     await updateDoc(doc(db,"interventions",n),{suite_a_planifier:false});
+     ui.close();toast("Échéance traitée. Consultez le planning.","success");break
+   }
+   case "work":drawer(n,listed(dataset().filter(x=>classement68(x,day(0))!==3&&parseTechList(x.technicien).includes(n))));break;
+   case "team":planning=n;updateCalendarEvents();refresh();break;
+   case "modules":drawer("Tous les modules",'<div class="a-choices">'+[...document.querySelectorAll('aside .nav-link')].filter(link=>!isClient||CLIENT_VIEWS.includes(link.dataset.view)).map(l=>call("nav",esc(l.querySelector('span')?.textContent||l.textContent),l.dataset.view)).join('')+call('account','Mon profil')+'</div>');break;
+   case "nav":ui.close();showView(n);break;
+   case "stat":drawer(arts[n],listed(dataset().filter(t=>classement68(t,day(0))===Number(n))));break;
+   case "date":drawer(dateTxt(n),listed([...selection(),...archivedInterventions.filter(t=>!mine||staffMine(t))].filter(t=>t.date===n)));break;
+   case "open":{
+    ui.close();
+    if(!x){showView("historique");await chargerHistorique();const h=historiqueDB.find(t=>t.interventions_ids?.includes(n));if(h)await telechargerFicheSAV(h);return}
+    if(isClient)readOnly(n);else if(x.multiJours)openDossier(n);else ouvrirActionModal(n);break;
+   }
+   case "write":fermerActionModal();zoneFiche(n);break;
+   case "start":case "pause":await minuter68(n,p);fermerActionModal();break;
+   case "move":reschedule(x);break;
+   case "saveMove":await deplacer68(x,$("jour68").value,[...ui.querySelectorAll('input:checked')].map(n=>n.value).join(", "));ui.close();toast("Planning mis à jour.","success");break;
+   case "machine":await machine(clientsCache.find(x=>x.id===c),m);break;
+   case "pdf":{const h=historiqueDB.find(t=>t.id===(f||n));if(!h)throw Error('Fiche introuvable.');await telechargerFicheSAV(h);break}
+   case "photos":{const h=historiqueDB.find(t=>t.id===f);if(!h)throw Error("Fiche introuvable.");await Atelier.photoPdf(h,await readImages(h));break}
+   case "recover":await recover();break;
+   case "bell":{
+    const a=selection();
+    drawer("Notifications",alertesSav()+'<h3>En retard</h3>'+listed(a.filter(warning))+'<h3>À traiter aujourd’hui</h3>'+listed(a.filter(x=>x.date===day(0)&&!due(x)&&!warning(x)&&classement68(x,day(0))!==3))+'<h3>Préventif à 7 jours</h3>'+listed(a.filter(due))+(isStaff?'<h3>Mes affectations à venir</h3>'+listed(a.filter(x=>staffMine(x)&&x.date>day(0)&&classement68(x,day(0))===0)):''));break;
+   }
+  }
+ }
+ document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-p]');if(!b||b.disabled)return;
+  e.preventDefault();b.disabled=true;
+  try{await handle(b)}catch(e){alert(e.message||"Action indisponible.")}finally{b.disabled=false}
+ });
+ async function signout68(){
+  if(waiting&&!navigator.onLine)return alert("Des écritures sont en attente. Reconnectez-vous avant de sortir.");
+  if(navigator.onLine)await confirmer(waitForPendingWrites(db));
+  if(cloud68 && ls.get(pref('alert'))==='oui' && navigator.onLine){
+    try{await cloud68('retirer');ls.set(pref('alert'),'non')}catch{alert('Retrait des notifications impossible. Vérifiez les autorisations du navigateur.')}
+  }
+  if(ui.open)ui.close();clearInterval(timeId);
+  return logout();
+ }
+ window.addEventListener("online",online);window.addEventListener("offline",online);
+ refresh();scan();
+ return {view,refresh,equipe,action,scan,move,readOnly,media,readImages,saved,badgeSav,logout:signout68,
+   filter:x=>!planning||parseTechList(x.technicien).includes(planning),
+   color:x=>!isClient&&dotColor(x)||null,
+   start:id=>safe(()=>minuter68(id,'start')),stop:id=>minuter68(id,'stop'),
+   pending:()=>!loaded||busy(),capture:()=>oldMedia||dirty||Object.keys(images).length?structuredClone(images):null};
+}

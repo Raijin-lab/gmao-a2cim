@@ -1,6 +1,6 @@
 // GMAO A2CIM - Service Worker
 // Incrémenter VERSION à chaque déploiement pour renouveler les caches.
-const VERSION = 'v66';
+const VERSION = 'v68.3.3';
 const SHELL_CACHE = `gmao-shell-${VERSION}`;
 const CDN_CACHE = `gmao-cdn-${VERSION}`;
 
@@ -9,8 +9,11 @@ const SHELL = [
   './index.html',
   './style.css',
   './app.js',
+  './metier.js',
+  './sauvegarde.js',
   './firebase-init.js',
   './manifest.json',
+  './alertes.js','./premium.css','./atelier.css','./atelier.js','./a2cim.jpg','./laser.webp','./Inter-400Regular.woff','./Inter-700Bold.woff','./qr.js','./pdf.js','./allura.woff2',
   './icon-192.png',
   './icon-512.png'
 ];
@@ -48,7 +51,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k !== SHELL_CACHE && k !== CDN_CACHE).map((k) => caches.delete(k))
+        keys.filter((k) => (k.startsWith('gmao-shell-') || k.startsWith('gmao-cdn-')) && k !== SHELL_CACHE && k !== CDN_CACHE).map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -98,4 +101,20 @@ self.addEventListener('fetch', (event) => {
   } else if (CDN_HOSTS.includes(url.hostname)) {
     event.respondWith(staleWhileRevalidate(req));
   }
+});
+
+// Les messages FCM de ce projet ne contiennent que des données génériques.
+self.addEventListener("push",event=>{
+ let body;try{body=event.data.json().data}catch{return}
+ if(body?.app!=="a2cim-sav")return;
+ const texte=body.type==="affectation"?"Une intervention vient de vous être affectée.":"Échéances et retards à consulter dans le planning.";
+ event.waitUntil(self.registration.showNotification("A2CIM SAV",{body:texte,tag:"a2cim-"+body.type,icon:"./icon-192.png"}))
+});
+self.addEventListener("notificationclick",event=>{
+ event.notification.close();
+ event.waitUntil((async()=>{
+  const tabs=await self.clients.matchAll({type:"window"});
+  for(const tab of tabs)if(tab.url.startsWith(self.registration.scope)){await tab.focus();tab.postMessage({a2:"notifications"});return}
+  await self.clients.openWindow(new URL("./#notifications",self.registration.scope).href);
+ })());
 });

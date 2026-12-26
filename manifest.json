@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "GMAO pro A2CIM",
-  "short_name": "GMAO A2CIM",
+  "name": "A2CIM · Interventions SAV",
+  "short_name": "A2CIM SAV",
   "description": "Gestion de maintenance A2CIM : préventif, curatif, parc clients et fiches SAV",
   "lang": "fr",
   "start_url": "./",
@@ -9,7 +9,7 @@
   "display": "standalone",
   "orientation": "any",
   "background_color": "#f8fafc",
-  "theme_color": "#1e3a8a",
+  "theme_color": "#172032",
   "icons": [
     {
       "src": "icon-192.png",

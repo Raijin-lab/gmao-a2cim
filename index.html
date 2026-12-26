@@ -2,16 +2,16 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#1e3a8a">
-    <title>GMAO pro A2CIM - Tableau de bord</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#172032">
+    <title>A2CIM SAV · Interventions</title>
 
-    <link rel="stylesheet" href="style.css?v=66">
+    <link rel="stylesheet" href="style.css?v=68">
     <link rel="manifest" href="manifest.json">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Allura&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
     <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 
@@ -20,67 +20,77 @@
             theme: {
                 extend: {
                     fontFamily: { sans: ['Inter', 'sans-serif'], },
-                    colors: { brand: { 50: '#eff6ff', 100: '#dbeafe', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 800: '#1e40af', 900: '#1e3a8a' } }
+                    colors: { brand: { 50: '#fff3f4', 100: '#fee3e7', 500: '#d41d32', 600: '#be172b', 700: '#a71525', 800: '#ac1729', 900: '#172032' } }
                 }
             }
         }
     </script>
 
     <style>
-        .fc { --fc-button-bg-color: #3b82f6; --fc-button-border-color: #3b82f6; --fc-button-hover-bg-color: #2563eb; --fc-button-hover-border-color: #2563eb; --fc-button-active-bg-color: #1e40af; }
+        @font-face{font-family:Allura;font-weight:400;src:url(allura.woff2) format("woff2")}
+        .fc { --fc-button-bg-color: #d41d32; --fc-button-border-color: #d41d32; --fc-button-hover-bg-color: #be172b; --fc-button-hover-border-color: #be172b; --fc-button-active-bg-color: #ac1729; }
         .fc-toolbar-title { font-size: 1.25rem !important; font-weight: 700 !important; color: #1e293b; }
         .fc-event { cursor: pointer; border: none !important; padding: 4px; border-radius: 4px; font-weight: 500; font-size: 0.75rem; margin-bottom: 2px !important; }
         .fc-daygrid-day-frame { cursor: pointer; transition: background-color 0.2s; }
         .fc-daygrid-day-frame:hover { background-color: #f8fafc; }
         .fc-week-number { font-weight: 700 !important; color: #64748b !important; font-size: 0.75rem !important; padding: 6px !important; background-color: #f1f5f9 !important; border-right: 1px solid #e2e8f0; }
-        .fc-daygrid-more-link { font-weight: bold; color: #3b82f6 !important; font-size: 0.75rem; background: #eff6ff; padding: 2px 4px; border-radius: 4px; display: inline-block; margin-top: 2px;}
+        .fc-daygrid-more-link { font-weight: bold; color: #d41d32 !important; font-size: 0.75rem; background: #fff3f4; padding: 2px 4px; border-radius: 4px; display: inline-block; margin-top: 2px;}
         .custom-scroll::-webkit-scrollbar { width: 6px; }
         .custom-scroll::-webkit-scrollbar-track { background: transparent; }
         .custom-scroll::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
         .custom-scroll::-webkit-scrollbar-thumb:hover { background-color: #94a3b8; }
 
-        .print-only { display: none; }
-        .print-report { display: none; }
+
+        .print-only,.print-report{display:none!important}
+        .feuillesSav{position:fixed;left:0;top:0;opacity:0;pointer-events:none;z-index:-1000;width:755px}
+        .papierSav{display:flex;flex-direction:column;position:relative;width:100%;height:285mm;
+           padding:5mm;margin:0;box-sizing:border-box;background:#fff;color:#000;color-scheme:light;
+           font:400 12px/1.5 Inter,Arial,Helvetica,sans-serif;color:#1e293b;letter-spacing:normal;text-align:left;
+           overflow-wrap:normal;text-transform:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        .papierSav *{box-sizing:border-box}
+        .papierSav table{font-size:inherit;font-family:inherit;line-height:inherit;border-spacing:0;text-indent:0}
+        .papierSav .box-client img{width:100%;height:100%;max-width:100%;object-fit:contain}
+        .papierSav [data-champ="p_travaux_content"]{white-space:pre-line}
+        .papierSav .info-line>span:last-child,.papierSav th{white-space:nowrap}
+        .papierSav td,.papierSav [data-champ="p_travaux_content"],.papierSav [data-champ="p_ref_machine"],.papierSav [data-champ="p_nom_tech"],.papierSav [data-champ="p_realise_par"]{overflow-wrap:break-word;word-break:break-word}
+        .papierSav .table-right th{word-break:normal;overflow-wrap:normal}
+        .papierSav .travaux-box{flex-shrink:0}
+            .papierSav .header-box { border: 1px solid black; position: relative; height: 75px; margin-bottom: 15px; flex-shrink: 0; }
+            .papierSav .header-a2cim-top { position: absolute; top: 10px; left: 10px; font-size: 20px; font-weight: bold; }
+            .papierSav .header-a2cim-bot { position: absolute; bottom: 10px; left: 10px; font-size: 12px; font-weight: bold; }
+            .papierSav .header-title { text-align: center; font-size: 22px; font-weight: bold; margin-top: 25px; }
+            .papierSav .info-line { display: flex; justify-content: space-between; margin-bottom: 10px; text-transform: uppercase; font-size: 11px; flex-shrink: 0; }
+            .papierSav .top-tables { display: flex; justify-content: space-between; margin-bottom: 15px; align-items: flex-start; flex-shrink: 0; }
+            .papierSav .top-tables table { border-collapse: collapse; border: 1px solid black; }
+            .papierSav .top-tables th, .papierSav .top-tables td { border: 1px solid black; padding: 4px 8px; text-align: center; }
+            .papierSav .bg-grey { background-color: #e6e6e6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-weight: bold; }
+            .papierSav .table-left { width: 55%; } .papierSav .table-right { width: 42%; } .papierSav .table-right th { text-align: left; width: 25%; } .papierSav .table-right td { text-align: left; }
+            .papierSav .main-table { width: 100%; border-collapse: collapse; border: 1px solid black; margin-bottom: 0; flex-shrink: 0; }
+            .papierSav .main-table th { border: 1px solid black; padding: 4px 5px; text-align: center; font-size: 11px; }
+            .papierSav .main-table td { border-left: 1px solid black; border-right: 1px solid black; padding: 2.5px 5px; vertical-align: top; border-bottom: none; border-top: none; font-size: 11px; line-height: 1.2; }
+            .papierSav .main-table tr.footer-row td { border: 1px solid black; border-top: 1px solid black; padding: 4px 5px; font-size: 11px; }
+            .papierSav .col-ref { width: 18%; } .papierSav .col-des { width: 52%; } .papierSav .col-qte { width: 10%; text-align: center; } .papierSav .col-tar { width: 10%; text-align: right; } .papierSav .col-mon { width: 10%; text-align: right; }
+            .papierSav .travaux-box { border: 1px solid black; border-top: none; padding: 5px 10px; position: relative; margin-bottom: 15px; flex-grow: 1; display: flex; flex-direction: column; }
+            .papierSav .travaux-header { display: flex; justify-content: space-between; text-decoration: underline; font-weight: bold; margin-bottom: 15px; text-transform: uppercase; }
+            .papierSav .footer-section { flex-shrink: 0; }
+            .papierSav .bottom-ref-line { border-top: 1px solid black; border-bottom: 1px solid black; padding: 5px 10px; display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 11px; }
+            .papierSav .signatures-container { display: flex; justify-content: space-between; font-size: 12px; }
+            .papierSav .sig-block { width: 48%; } .papierSav .sig-title { margin-bottom: 10px; } .papierSav .sig-flex { display: flex; align-items: flex-start; gap: 10px; }
+            .papierSav .sig-text { width: 70px; font-size: 12px; line-height: 1.2; }
+            .papierSav .box-client { border: 1px solid black; width: 220px; height: 72px; }
+            .papierSav .box-a2cim { border: 1.2px solid #1e3a8a; background-color: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; width: 245px; min-height: 72px; padding: 5px 8px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border-radius: 3px; }
+            .papierSav .esig-head { font-size: 7.5px; font-weight: 600; letter-spacing: 0.8px; color: #1e3a8a; text-align: center; border-bottom: 0.5px solid #cbd5e1; padding-bottom: 2px; text-transform: uppercase; }
+            .papierSav .esig-sign { font-family: 'Allura', 'Segoe Script', 'Snell Roundhand', Georgia, serif; font-size: 24px; font-weight: 400; letter-spacing: 0.4px; color: #1e3a8a; text-align: center; line-height: 1.05; padding: 3px 0 1px; }
+            .papierSav .esig-meta { font-size: 8.5px; color: #1e293b; display: flex; justify-content: space-between; gap: 6px; border-top: 0.5px dashed #94a3b8; padding-top: 3px; }
+
         @media print {
-            @page { size: A4; margin: 5mm; }
-            body { background: white !important; font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: black; }
-            aside, header, nav, #addInterventionBtn, #lockScreen, .app-view { display: none !important; }
-            #view-fiches { display: none !important; }
-            .print-only { display: flex !important; flex-direction: column; position: absolute; left: 0; top: 0; width: 100%; height: 285mm; padding: 5mm; box-sizing: border-box; background: white; z-index: 9999; }
-            .header-box { border: 1px solid black; position: relative; height: 75px; margin-bottom: 15px; flex-shrink: 0; }
-            .header-a2cim-top { position: absolute; top: 10px; left: 10px; font-size: 20px; font-weight: bold; }
-            .header-a2cim-bot { position: absolute; bottom: 10px; left: 10px; font-size: 12px; font-weight: bold; }
-            .header-title { text-align: center; font-size: 22px; font-weight: bold; margin-top: 25px; }
-            .info-line { display: flex; justify-content: space-between; margin-bottom: 10px; text-transform: uppercase; font-size: 11px; flex-shrink: 0; }
-            .top-tables { display: flex; justify-content: space-between; margin-bottom: 15px; align-items: flex-start; flex-shrink: 0; }
-            .top-tables table { border-collapse: collapse; border: 1px solid black; }
-            .top-tables th, .top-tables td { border: 1px solid black; padding: 4px 8px; text-align: center; }
-            .bg-grey { background-color: #e6e6e6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-weight: bold; }
-            .table-left { width: 55%; } .table-right { width: 42%; } .table-right th { text-align: left; width: 25%; } .table-right td { text-align: left; }
-            .main-table { width: 100%; border-collapse: collapse; border: 1px solid black; margin-bottom: 0; flex-shrink: 0; }
-            .main-table th { border: 1px solid black; padding: 4px 5px; text-align: center; font-size: 11px; }
-            .main-table td { border-left: 1px solid black; border-right: 1px solid black; padding: 2.5px 5px; vertical-align: top; border-bottom: none; border-top: none; font-size: 11px; line-height: 1.2; }
-            .main-table tr.footer-row td { border: 1px solid black; border-top: 1px solid black; padding: 4px 5px; font-size: 11px; }
-            .col-ref { width: 18%; } .col-des { width: 52%; } .col-qte { width: 10%; text-align: center; } .col-tar { width: 10%; text-align: right; } .col-mon { width: 10%; text-align: right; }
-            .travaux-box { border: 1px solid black; border-top: none; padding: 5px 10px; position: relative; margin-bottom: 15px; flex-grow: 1; display: flex; flex-direction: column; }
-            .travaux-header { display: flex; justify-content: space-between; text-decoration: underline; font-weight: bold; margin-bottom: 15px; text-transform: uppercase; }
-            .footer-section { flex-shrink: 0; }
-            .bottom-ref-line { border-top: 1px solid black; border-bottom: 1px solid black; padding: 5px 10px; display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 11px; }
-            .signatures-container { display: flex; justify-content: space-between; font-size: 12px; }
-            .sig-block { width: 48%; } .sig-title { margin-bottom: 10px; } .sig-flex { display: flex; align-items: flex-start; gap: 10px; }
-            .sig-text { width: 70px; font-size: 12px; line-height: 1.2; }
-            .box-client { border: 1px solid black; width: 220px; height: 72px; }
-            .box-a2cim { border: 1.2px solid #1e3a8a; background-color: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; width: 245px; min-height: 72px; padding: 5px 8px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border-radius: 3px; }
-            .esig-head { font-size: 7.5px; font-weight: 600; letter-spacing: 0.8px; color: #1e3a8a; text-align: center; border-bottom: 0.5px solid #cbd5e1; padding-bottom: 2px; text-transform: uppercase; }
-            .esig-sign { font-family: 'Allura', 'Segoe Script', 'Snell Roundhand', Georgia, serif; font-size: 24px; font-weight: 400; letter-spacing: 0.4px; color: #1e3a8a; text-align: center; line-height: 1.05; padding: 3px 0 1px; }
-            .esig-meta { font-size: 8.5px; color: #1e293b; display: flex; justify-content: space-between; gap: 6px; border-top: 0.5px dashed #94a3b8; padding-top: 3px; }
-            /* Fiche longue : mise en page continue, plusieurs pages */
-            body.print-flow-body { display: block !important; height: auto !important; overflow: visible !important; }
-            body.print-flow-body > .flex-1, body.print-flow-body > .fixed { display: none !important; }
-            .print-only.print-flow { display: block !important; position: static !important; height: auto !important; min-height: 285mm; }
-            .print-only.print-flow .travaux-box { display: block !important; flex-grow: 0 !important; }
-            .print-only.print-flow .footer-section { page-break-inside: avoid; break-inside: avoid; margin-top: 15px; }
-            .print-only.print-flow .main-table tr { page-break-inside: avoid; }
+            @page{size:A4;margin:5mm}
+            body:not(.print-report-mode){margin:0!important;padding:0!important;display:block!important;width:auto!important;height:auto!important;overflow:visible!important;background:white!important}
+            body:not(.print-report-mode)>:not(.feuillesSav.imprimerSav){display:none!important}
+            .feuillesSav.imprimerSav{position:static;opacity:1;z-index:auto;display:block!important}
+            .papierSav{break-inside:avoid;page-break-inside:avoid}
+            .papierSav+.papierSav{break-before:page;page-break-before:always}
+            body.print-report-mode>.feuillesSav{display:none!important}
             /* Rapport mensuel de présence : A4 paysage */
             @page report { size: A4 landscape; margin: 8mm; }
             body.print-report-mode { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
@@ -89,62 +99,71 @@
             body.print-report-mode .print-report { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
         }
     </style>
-</head>
+<link rel="stylesheet" href="atelier.css?v=68.3"><script src="atelier.js?v=68.3"></script><link rel="stylesheet" href="premium.css?v=68.3"></head>
 <body class="text-slate-800 antialiased font-sans flex h-screen overflow-hidden">
 
     <!-- ECRAN DE CONNEXION (Firebase Auth) : visible par défaut, masqué par firebase-init.js une fois connecté -->
-    <div id="lockScreen" class="fixed inset-0 bg-brand-900 z-50 flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-8 text-center">
-            <div class="w-16 h-16 bg-brand-50 text-brand-900 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl shadow-inner"><i class="fa-solid fa-lock"></i></div>
-            <h2 class="text-xl font-bold text-slate-800 mb-1">GMAO pro A2CIM</h2>
-            <p class="text-sm text-slate-500">Connexion sécurisée</p>
-            <form id="loginForm" class="space-y-4 mt-6">
-                <input type="email" id="loginEmail" placeholder="Email" required autocomplete="username" class="w-full px-4 py-3 border border-slate-300 rounded-xl bg-slate-50 focus:ring-2 focus:ring-brand-500">
-                <input type="password" id="loginPassword" placeholder="Mot de passe" required autocomplete="current-password" class="w-full px-4 py-3 border border-slate-300 rounded-xl bg-slate-50 focus:ring-2 focus:ring-brand-500">
-                <label class="flex items-center gap-2 text-sm text-slate-600 text-left cursor-pointer select-none">
-                    <input type="checkbox" id="loginRemember" checked class="w-4 h-4 rounded border-slate-300 text-brand-500">
-                    <span>Rester connecté sur cet appareil</span>
-                </label>
-                <p id="authError" class="hidden text-sm text-red-600 font-medium"></p>
-                <button type="submit" id="loginBtn" class="w-full bg-brand-500 hover:bg-brand-600 text-white font-medium py-3 rounded-xl shadow-sm disabled:opacity-60">Se connecter</button>
-            </form>
-            <button type="button" data-install class="mt-4 w-full text-sm font-bold text-brand-600 hover:text-brand-800"><i class="fa-solid fa-download mr-2"></i>Installer l'application sur cet appareil</button>
-        </div>
-    </div>
-
-    <aside class="hidden md:flex flex-col w-64 bg-brand-900 text-white shadow-xl h-full z-20 shrink-0">
-        <div class="p-6 flex items-center space-x-3 border-b border-brand-800"><div class="bg-white text-brand-900 p-2 rounded-lg"><i class="fa-solid fa-cogs text-xl"></i></div><h1 class="text-2xl font-bold tracking-wider">GMAO <span class="text-blue-300">A2CIM</span></h1></div>
-        <nav class="flex-1 px-4 py-6 space-y-2 overflow-y-auto custom-scroll">
-            <a href="#" data-view="dashboard" class="nav-link flex items-center space-x-3 px-4 py-3 bg-brand-800 text-white rounded-xl"><i class="fa-solid fa-chart-pie w-6 text-center"></i><span class="font-medium">Tableau de Bord</span></a>
-            <a href="#" data-view="planning" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-calendar-days w-6 text-center"></i><span class="font-medium">Calendrier Global</span></a>
-            <a href="#" data-view="preventif" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-calendar-check w-6 text-center"></i><span class="font-medium">Interv. Préventives</span><span data-badge="preventif" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
-            <a href="#" data-view="curatif" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-triangle-exclamation w-6 text-center"></i><span class="font-medium">Interv. Curatives</span><span data-badge="curatif" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
-            <a href="#" data-view="parc" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-industry w-6 text-center"></i><span class="font-medium">Gestion du Parc</span></a>
-            <a href="#" data-view="hypertherm" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-fire-flame-curved w-6 text-center text-amber-500"></i><span class="font-medium">Expertise HT</span></a>
-            <a href="#" data-view="docs" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-book-open w-6 text-center"></i><span class="font-medium">Base Doc.</span></a>
-            <a href="#" data-view="todo" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-list-check w-6 text-center"></i><span class="font-medium">To-do List</span><span data-badge="todo" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
-            <a href="#" data-view="pointage" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-user-clock w-6 text-center"></i><span class="font-medium">Présence & Chantiers</span></a>
-            <a href="#" data-view="fiches" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-clipboard-list w-6 text-center"></i><span class="font-medium">Fiches Interv.</span></a>
-            <a href="#" data-view="historique" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><i class="fa-solid fa-box-archive w-6 text-center"></i><span class="font-medium">Historique</span></a>
-        </nav>
-    </aside>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="width:0;height:0;position:absolute;pointer-events:none"><defs><symbol id="sav-LayoutDashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="sav-CalendarDays" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol><symbol id="sav-CalendarCheck2" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><path d="M21 14V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8"/><path d="M3 10h18"/><path d="m16 20 2 2 4-4"/></symbol><symbol id="sav-ClipboardList" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></symbol><symbol id="sav-Wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/></symbol><symbol id="sav-Factory" viewBox="0 0 24 24"><path d="M12 16h.01"/><path d="M16 16h.01"/><path d="M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/><path d="M8 16h.01"/></symbol><symbol id="sav-Bolt" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><circle cx="12" cy="12" r="4"/></symbol><symbol id="sav-BookOpen" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol><symbol id="sav-ListChecks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="sav-UsersRound" viewBox="0 0 24 24"><path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/></symbol><symbol id="sav-Clock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="sav-FileText" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="sav-History" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol><symbol id="sav-Search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="sav-Bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol><symbol id="sav-PanelLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="sav-PanelLeftClose" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></symbol><symbol id="sav-PanelLeftOpen" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></symbol><symbol id="sav-ChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="sav-ChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="sav-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="sav-ArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol><symbol id="sav-ArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol><symbol id="sav-Plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="sav-CircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="sav-CircleAlert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="sav-CircleUserRound" viewBox="0 0 24 24"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></symbol><symbol id="sav-Timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></symbol><symbol id="sav-SlidersHorizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="sav-LogOut" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol><symbol id="sav-UploadCloud" viewBox="0 0 24 24"><path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/></symbol><symbol id="sav-Settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="sav-FolderOpen" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="sav-ChartColumn" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="sav-Filter" viewBox="0 0 24 24"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/></symbol><symbol id="sav-CalendarRange" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M3 10h18"/><path d="M8 2v4"/><path d="M17 14h-6"/><path d="M13 18H7"/><path d="M7 14h.01"/><path d="M17 18h.01"/></symbol><symbol id="sav-UserRound" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol><symbol id="sav-CircleDashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="sav-ShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="sav-Laptop" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"/><path d="M20.054 15.987H3.946"/></symbol><symbol id="sav-Monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol><symbol id="sav-RefreshCcw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol><symbol id="sav-LockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol><symbol id="sav-AtSign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="sav-ClockArrowUp" viewBox="0 0 24 24"><path d="M12 6v6l1.56.78"/><path d="M13.227 21.925a10 10 0 1 1 8.767-9.588"/><path d="m14 18 4-4 4 4"/><path d="M18 22v-8"/></symbol><symbol id="sav-BriefcaseBusiness" viewBox="0 0 24 24"><path d="M12 12h.01"/><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M22 13a18.15 18.15 0 0 1-20 0"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol><symbol id="sav-TriangleAlert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol><symbol id="sav-ChartNoAxesColumn" viewBox="0 0 24 24"><path d="M5 21v-6"/><path d="M12 21V3"/><path d="M19 21V9"/></symbol><symbol id="sav-SquareCheckBig" viewBox="0 0 24 24"><path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="sav-ClipboardCheck" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol><symbol id="sav-ClipboardPenLine" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-.5"/><path d="M16 4h2a2 2 0 0 1 1.73 1"/><path d="M8 18h1"/><path d="M21.378 12.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></symbol><symbol id="sav-Check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="sav-ListFilter" viewBox="0 0 24 24"><path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/></symbol><symbol id="sav-Menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol><symbol id="sav-Printer" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol><symbol id="sav-Download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol></defs></svg>
+    <div id="lockScreen">
+ <section class="access">
+  <div class="access-photo">
+    <div class="hero-copy"><span>Service après-vente A2CIM</span><h1>GMAO A2CIM<span class="redpoint">.</span></h1><p>Gestion des interventions</p></div>
+  </div>
+  <div class="sv-login-right"><div class="sv-login-inner">
+  <div class="access-head"><img src="a2cim.jpg" alt="A2CIM"><small>Portail SAV</small></div>
+  <div class="sv-login-title"><h2>Connexion</h2><p>Accédez à votre espace d’intervention.</p></div>
+  <form id="loginForm">
+   <label>Adresse e-mail<input type="email" id="loginEmail" required autocomplete="username" placeholder="nom@entreprise.ma"></label>
+   <div><label for="loginPassword" style="margin-bottom:6px">Mot de passe</label><div class="passbox"><input type="password" autocomplete="current-password" id="loginPassword" placeholder="Votre mot de passe" required><button type="button" id="voirMdp" aria-pressed="false">Afficher</button></div></div>
+   <label class="stay"><input type="checkbox" id="loginRemember" checked>Rester connecté sur cet appareil</label>
+   <p id="authError" role="alert" class="hidden"></p>
+   <button type="submit" id="loginBtn">Se connecter<svg class="i-sav" aria-hidden="true"><use href="#sav-ArrowRight"></use></svg></button>
+   <button type="button" data-install>Installer l’application</button>
+  </form>
+  </div></div>
+ </section>
+</div>
+<aside class="hidden md:flex flex-col h-full shrink-0 z-20" id="svSide">
+ <div class="a-logo"><img src="a2cim.jpg" alt="A2CIM"><span id="svSubtitle">SAV</span></div>
+ <nav aria-label="Modules SAV" class="flex-1 overflow-y-auto custom-scroll">
+<div class="sv-label">Pilotage</div>
+<a title="Tableau de bord" aria-label="Tableau de bord" href="#" data-view="dashboard" class="nav-link flex items-center space-x-3 px-4 py-3 bg-brand-800 text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-LayoutDashboard"></use></svg><span>Tableau de bord</span></a>
+<a title="Planning" aria-label="Planning" href="#" data-view="planning" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-CalendarDays"></use></svg><span>Planning</span></a>
+<a title="Tâches" aria-label="Tâches" href="#" data-view="todo" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-ListChecks"></use></svg><span>Tâches</span><span data-badge="todo" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
+<div class="sv-label">Interventions</div>
+<a title="Préventif" aria-label="Préventif" href="#" data-view="preventif" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-CalendarCheck2"></use></svg><span>Préventif</span><span data-badge="preventif" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
+<a title="Curatif" aria-label="Curatif" href="#" data-view="curatif" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-Wrench"></use></svg><span>Curatif</span><span data-badge="curatif" class="hidden ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></a>
+<a title="Fiches SAV" aria-label="Fiches SAV" href="#" data-view="fiches" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-ClipboardPenLine"></use></svg><span>Fiches SAV</span></a>
+<a title="Historique" aria-label="Historique" href="#" data-view="historique" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-History"></use></svg><span>Historique</span></a>
+<div class="sv-label">Ressources</div>
+<a title="Parc machines" aria-label="Parc machines" href="#" data-view="parc" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-Factory"></use></svg><span>Parc machines</span></a>
+<a title="Expertise HT" aria-label="Expertise HT" href="#" data-view="hypertherm" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-Bolt"></use></svg><span>Expertise HT</span></a>
+<a title="Pointage" aria-label="Pointage" href="#" data-view="pointage" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-UsersRound"></use></svg><span>Pointage</span></a>
+<a title="Documentation" aria-label="Documentation" href="#" data-view="docs" class="nav-link flex items-center space-x-3 px-4 py-3 text-brand-100 hover:bg-brand-800 hover:text-white rounded-xl"><svg class="i-sav" aria-hidden="true"><use href="#sav-BookOpen"></use></svg><span>Documentation</span></a>
+</nav>
+</aside>
 
     <div class="flex-1 flex flex-col h-full relative w-full overflow-hidden">
-        <header class="md:hidden bg-brand-900 text-white p-4 flex justify-between items-center shadow-md z-20 shrink-0"><div class="flex items-center space-x-2"><i class="fa-solid fa-cogs text-blue-300"></i><h1 class="text-xl font-bold tracking-wider">GMAO <span class="text-blue-300">A2CIM</span></h1></div></header>
-
+        <header class="md:hidden a-mobile"><img src="a2cim.jpg" alt="A2CIM"></header>
+<div class="a-head">
+ <button type="button" id="svCollapse" aria-label="Réduire le menu"></button>
+ <button type="button" data-p="find" aria-label="Rechercher" id="svFind"><svg class="i-sav" aria-hidden="true"><use href="#sav-Search"></use></svg><span>Rechercher</span><kbd>Ctrl K</kbd></button>
+ <span id="etatSync" role="status">Connexion…</span>
+ <button data-p="bell" id="svBell" aria-label="Notifications"><svg class="i-sav" aria-hidden="true"><use href="#sav-Bell"></use></svg><span id="alertsN"></span></button>
+ <button data-p="account" id="svAccount" aria-label="Mon profil"></button>
+</div>
         <main class="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8 custom-scroll relative w-full h-full bg-slate-50/50">
 
             <div id="view-dashboard" class="app-view">
-                <header class="mb-8"><h2 id="dashTitle" class="text-2xl font-bold text-slate-800">Aperçu du Parc</h2><p id="dashSub" class="text-slate-500 text-sm mt-1">Centre de contrôle. Cliquez sur un client pour gérer les interventions et éditer les fiches.</p></header>
-
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+                <header class="sv-dashhead"><div><h2 id="dashTitle">Tableau de bord</h2><p id="dashSub"></p></div><div id="dashActions"></div><div id="dashAdd"></div></header>
+                <div id="pilotage"></div><div hidden><div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
                     <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center"><div class="flex items-center justify-between mb-2"><h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Planifiées</h3><div class="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600"><i class="fa-solid fa-calendar-day"></i></div></div><p id="kpi-total" class="text-3xl font-bold text-slate-800">0</p></div>
                     <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center"><div class="flex items-center justify-between mb-2"><h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">En retard</h3><div class="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center text-red-600"><i class="fa-solid fa-triangle-exclamation"></i></div></div><p id="kpi-retard" class="text-3xl font-bold text-red-600">0</p></div>
                     <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center"><div class="flex items-center justify-between mb-2"><h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">En cours</h3><div class="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600"><i class="fa-solid fa-screwdriver-wrench"></i></div></div><p id="kpi-encours" class="text-3xl font-bold text-slate-800">0</p></div>
                     <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center"><div class="flex items-center justify-between mb-2"><h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">À Éditer (Fiches)</h3><div class="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center text-green-600"><i class="fa-solid fa-file-signature"></i></div></div><p id="kpi-termine" class="text-3xl font-bold text-slate-800">0</p></div>
                 </div>
 
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                </div><div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div class="bg-white p-4 rounded-2xl border border-red-100 shadow-sm"><h2 class="text-lg font-bold text-red-600 mb-4 flex items-center"><i class="fa-solid fa-fire mr-2"></i> Urgences & Retards</h2><div id="urgent-tasks-container" class="space-y-3 max-h-[450px] overflow-y-auto custom-scroll pr-2"></div></div>
                     <div class="bg-white p-4 rounded-2xl border border-blue-100 shadow-sm"><h2 class="text-lg font-bold text-brand-600 mb-4 flex items-center"><i class="fa-solid fa-calendar-check mr-2"></i> Préventif à venir</h2><div id="upcoming-tasks-container" class="space-y-3 max-h-[450px] overflow-y-auto custom-scroll pr-2"></div></div>
                     <div class="bg-green-50 p-4 rounded-2xl border border-green-200 shadow-sm"><h2 class="text-lg font-bold text-green-700 mb-4 flex items-center"><i class="fa-solid fa-check-circle mr-2"></i> Terminées (À Éditer)</h2><div id="completed-tasks-container" class="space-y-3 max-h-[450px] overflow-y-auto custom-scroll pr-2"></div></div>
@@ -153,19 +172,19 @@
 
             <div id="view-planning" class="app-view hidden flex-col h-full w-full">
                 <header class="mb-4 flex flex-col xl:flex-row justify-between items-start xl:items-end space-y-4 xl:space-y-0 shrink-0">
-                    <div><h2 class="text-2xl font-bold text-slate-800">Calendrier Global</h2></div>
+                    <div><h2 class="text-2xl font-bold text-slate-800">Planning des interventions</h2></div>
                     <div class="flex flex-col sm:flex-row gap-3 w-full xl:w-auto">
                         <select id="calendarTypeFilter" class="w-full sm:w-48 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-brand-500 bg-white"><option value="ALL" selected>Tout afficher</option><option value="Préventif">Préventif</option><option value="Curatif">Curatif</option></select>
                         <select id="calendarClientFilter" class="w-full sm:w-48 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-brand-500 bg-white"><option value="ALL" selected>Tous les clients</option></select>
                     </div>
                 </header>
-                <div class="bg-white p-2 md:p-4 rounded-2xl shadow-sm border border-slate-100 flex-1 overflow-hidden flex flex-col min-h-[65vh]"><div id="calendar" class="flex-1 w-full h-full"></div></div>
+                <div class="bg-white p-2 md:p-4 rounded-2xl shadow-sm border border-slate-100 flex-1 overflow-hidden flex flex-col min-h-[65vh]"><div id="legende68"></div><div id="calendar" class="flex-1 w-full h-full"></div></div>
             </div>
 
             <div id="view-preventif" class="app-view hidden flex-col w-full max-w-5xl mx-auto">
                 <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
                     <div class="flex flex-wrap items-center justify-between gap-3">
-                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-calendar-check text-blue-500 mr-2"></i> Interventions Préventives</h2>
+                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-calendar-check text-blue-500 mr-2"></i> Interventions préventives</h2>
                         <div class="flex flex-wrap gap-2"><button type="button" data-act="goto" data-view="planning" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-xl"><i class="fa-solid fa-calendar-days mr-1"></i> Calendrier</button><button type="button" data-act="goto" data-view="hypertherm" class="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 text-sm font-bold rounded-xl"><i class="fa-solid fa-boxes-stacked mr-1"></i> Liste d'achat HT</button><button type="button" data-act="zone-new" data-type="Préventif" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouveau préventif</button></div>
                     </div>
                     <input type="search" id="preventif-search" placeholder="Rechercher : client, machine, technicien, N° d'affaire..." class="w-full mt-4 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500">
@@ -177,7 +196,7 @@
             <div id="view-curatif" class="app-view hidden flex-col w-full max-w-5xl mx-auto">
                 <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
                     <div class="flex flex-wrap items-center justify-between gap-3">
-                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-triangle-exclamation text-red-500 mr-2"></i> Interventions Curatives</h2>
+                        <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-triangle-exclamation text-red-500 mr-2"></i> Interventions curatives</h2>
                         <div class="flex flex-wrap gap-2"><button type="button" data-act="zone-new" data-type="Curatif" data-sous-type="Installation" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-screwdriver-wrench mr-2"></i> Nouvelle installation</button><button type="button" data-act="zone-new" data-type="Curatif" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouveau curatif</button></div>
                     </div>
                     <input type="search" id="curatif-search" placeholder="Rechercher : client, machine, technicien, N° d'affaire..." class="w-full mt-4 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500">
@@ -229,13 +248,13 @@
 
             <div id="view-fiches" class="app-view hidden flex-col w-full max-w-5xl mx-auto">
                 <header class="mb-6 flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                    <div><h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-clipboard-list text-brand-500 mr-2"></i> Éditeur de Fiche SAV</h2></div>
+                    <div><h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-clipboard-list text-brand-500 mr-2"></i> Fiche d’intervention</h2></div>
                     <button type="button" data-act="new-fiche" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-xl"><i class="fa-solid fa-file-circle-plus mr-2"></i> Nouvelle fiche</button>
                 </header>
                 <div id="ficheEditBanner" class="hidden mb-6 bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-2xl text-sm font-medium flex items-center gap-3"><i class="fa-solid fa-pen-to-square text-amber-500 text-lg"></i><span id="ficheEditBannerText"></span></div>
                 <div class="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-100">
                     <div class="border-2 border-dashed border-brand-300 p-6 rounded-xl bg-brand-50 mb-8 text-center transition hover:bg-brand-100">
-                        <p class="text-brand-800 font-bold mb-3"><i class="fa-solid fa-camera mr-2"></i> Scanner la fiche générée par le système</p>
+                        <p class="text-brand-800 font-bold mb-3"><i class="fa-solid fa-camera mr-2"></i> Lire une fiche existante</p>
                         <input type="file" id="imageInput" accept="image/*" capture="environment" class="mb-4 block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-brand-100 file:text-brand-700 hover:file:bg-brand-200">
                         <button type="button" class="bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 px-6 rounded-full shadow-sm" onclick="processOCR()">Lancer l'extraction</button>
                         <div id="ocrStatus" class="mt-3 text-sm font-bold text-brand-600"></div>
@@ -291,7 +310,7 @@
                         <label class="block text-sm font-bold text-slate-700 mb-2">Détail des Travaux Réalisés</label>
                         <textarea id="input_travaux" rows="10" class="w-full p-4 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-500 bg-white" placeholder="Détail de l'intervention..."></textarea>
                     </div>
-                    <div class="flex flex-col sm:flex-row gap-4">
+                    <div class="a-panel"><h3>Photos et signature</h3><p class="a-muted">La signature figure sur la fiche. Les photos se téléchargent séparément.</p><div id="preuves"></div><div id="brouillon" role="status"></div><button class="a-btn" data-p="recover" type="button">Reprendre un brouillon</button></div><div class="flex flex-col sm:flex-row gap-4">
                         <button id="btn-generate-main" class="flex-1 bg-slate-900 hover:bg-black text-white font-bold py-4 rounded-xl shadow-lg transition-transform transform hover:-translate-y-1" onclick="prepareAndPrint()"><i class="fa-solid fa-print mr-2"></i> Sauvegarder & Imprimer le PDF</button>
                         <button class="flex-1 bg-green-500 hover:bg-green-600 text-white font-bold py-4 rounded-xl shadow-lg transition-transform transform hover:-translate-y-1" onclick="sendWhatsApp()"><i class="fa-brands fa-whatsapp text-lg mr-2"></i> Partager via WhatsApp</button>
                     </div>
@@ -300,9 +319,9 @@
 
             <div id="view-historique" class="app-view hidden flex-col w-full max-w-5xl mx-auto">
                 <header class="mb-6 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                    <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-box-archive text-brand-500 mr-2"></i> Historique des Fiches</h2>
-                    <p class="text-slate-500 text-sm mt-1">Toutes les fiches enregistrées. Ouvrez une fiche pour corriger les travaux ou les heures, puis réimprimez-la.</p>
-                    <div class="flex gap-3 mt-4 items-center"><input type="search" id="historiqueSearch" placeholder="Rechercher : N° FISAV, N° d'affaire, client, machine..." class="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500"><span id="historique-count" class="text-xs text-slate-500 whitespace-nowrap"></span></div>
+                    <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-box-archive text-brand-500 mr-2"></i> Historique des fiches</h2>
+                    <p class="text-slate-500 text-sm mt-1">Téléchargez ou imprimez une fiche enregistrée au format A4.</p>
+                    <div class="flex gap-3 mt-4 items-center"><input type="search" id="historiqueSearch" placeholder="N° de fiche, référence, client ou machine…" class="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500"><span id="historique-count" class="text-xs text-slate-500 whitespace-nowrap"></span></div>
                     <div class="flex flex-wrap gap-2 mt-3 items-center"><div id="historique-chips" class="flex gap-2"></div><select id="historiqueMois" class="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"><option value="">Tous les mois</option></select><select id="historiqueClient" class="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white max-w-[12rem]"><option value="">Tous les clients</option></select></div>
                 </header>
                 <div id="historique-container" class="space-y-3 pb-24"></div>
@@ -322,7 +341,7 @@
                 <header class="mb-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <h2 class="text-2xl font-bold text-slate-800"><i class="fa-solid fa-list-check text-brand-500 mr-2"></i> To-do List</h2>
-                        <button type="button" data-act="todo-new" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouvelle tâche</button>
+                        <button type="button" data-act="todo-new" hidden disabled class="hidden px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl"><i class="fa-solid fa-plus mr-2"></i> Nouvelle tâche</button>
                     </div>
                     <div class="flex flex-wrap gap-3 mt-4 items-center">
                         <input type="search" id="todo-search" placeholder="Rechercher une tâche, un client, une machine..." class="flex-1 min-w-[12rem] px-4 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500">
@@ -355,7 +374,7 @@
                 <div id="pt-container" class="pb-24"></div>
             </div>
 
-            <button id="addInterventionBtn" class="fixed bottom-20 md:bottom-8 right-4 md:right-8 w-14 h-14 bg-brand-500 hover:bg-brand-600 text-white rounded-full shadow-lg flex items-center justify-center text-2xl z-40 transition-all duration-300 scale-100"><i class="fa-solid fa-plus"></i></button>
+            <button id="addInterventionBtn" aria-label="Nouvelle intervention" class="fixed bottom-20 right-4 z-40"><svg class="i-sav" aria-hidden="true"><use href="#sav-Plus"></use></svg><span>Nouvelle intervention</span></button>
         </main>
     </div>
 
@@ -365,7 +384,7 @@
             <h3 id="actionModalTitle" class="text-lg font-bold text-slate-800 mb-1">Détails</h3>
             <p id="actionModalSub" class="text-sm text-slate-500 mb-2">Client / Machine</p>
             <div id="actionModalAffaireWrap" class="mb-4 flex items-center justify-center gap-2"><span id="actionModalAffaireBadge" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800"></span><button type="button" id="btnEditActionAffaire" class="text-xs font-bold text-indigo-600 hover:underline"><i class="fa-solid fa-hashtag mr-1"></i>N° d'affaire</button></div>
-            <input type="hidden" id="actionEventId"><input type="hidden" id="actionEventDate"><input type="hidden" id="actionEventClient"><input type="hidden" id="actionEventType">
+            <div id="a-clock"></div><input type="hidden" id="actionEventId"><input type="hidden" id="actionEventDate"><input type="hidden" id="actionEventClient"><input type="hidden" id="actionEventType">
             <div id="actionModalPDR" class="bg-brand-50 border border-brand-100 p-4 rounded-xl mb-6 text-left hidden shadow-inner"><h4 class="text-xs font-bold text-brand-800 mb-3 uppercase tracking-wider flex items-center"><i class="fa-solid fa-boxes-stacked mr-2"></i> Nomenclature Prévue</h4><ul id="actionModalPDRList" class="text-sm text-brand-900 space-y-2 font-medium"></ul></div>
             <div class="space-y-3">
                 <button id="btnSetEnCours" class="w-full py-3 bg-orange-100 text-orange-700 font-bold rounded-xl">Passer "En Cours"</button>
@@ -408,12 +427,12 @@
     </div>
 
     <!-- Modal Ajout Intervention -->
-    <div id="addInterventionModal" class="fixed inset-0 bg-slate-900 bg-opacity-60 hidden items-center justify-center z-[70] px-4 backdrop-blur-sm transition-opacity"><div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh]"><div class="px-6 py-4 border-b flex justify-between items-center bg-slate-50"><h3 id="modalAddTitle" class="text-lg font-bold text-slate-800">Nouvelle Intervention</h3><button id="closeModalBtn" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark text-lg"></i></button></div><div class="p-6 overflow-y-auto custom-scroll"><form id="addInterventionForm" class="space-y-4"><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Client</label><select id="formClient" required class="w-full px-3 py-2 border rounded-xl text-sm"></select></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Machine</label><select id="formMachine" required class="w-full px-3 py-2 border rounded-xl text-sm"></select></div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Type</label><select id="formType" required class="w-full px-3 py-2 border rounded-xl text-sm"><option value="Préventif">Préventif</option><option value="Curatif">Curatif</option></select></div><div><label class="block text-sm font-medium text-slate-700 mb-1">N° d'Affaire <span class="text-xs text-slate-400">(Curatif/Install)</span></label><input type="text" id="formAffaire" placeholder="N° Sage ou vide = auto" class="w-full px-3 py-2 border rounded-xl text-sm"></div></div><div id="multiJoursRow" class="hidden bg-orange-50 border border-orange-200 p-3 rounded-xl space-y-2"><div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><div><label class="block text-xs font-bold text-orange-900 mb-1">Nature</label><select id="formSousType" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"><option value="Dépannage">Dépannage curatif</option><option value="Installation">Installation machine neuve</option></select></div><div id="formHeuresWrap"><label class="block text-xs font-bold text-orange-900 mb-1">Heures (présence)</label><input type="number" id="formHeures" min="0.5" max="24" step="0.5" value="8" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"></div></div><label class="flex items-center gap-2 text-sm font-medium text-orange-900 cursor-pointer pt-1"><input type="checkbox" id="formMultiJours" class="w-4 h-4 rounded border-slate-300"> Dossier multi-jours (suivi journalier & synchro présence)</label><input type="text" id="formPanne" placeholder="Motif / panne ou objet d'installation (facultatif)" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Technicien(s) Assigné(s)</label><div class="grid grid-cols-2 gap-2 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200"><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="NABIL" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>NABIL</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="MEHDI" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>MEHDI</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="BELKADI" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>BELKADI</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="ABDELOUAHED" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>ABDELOUAHED</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="O. LAFNISHA" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>O. LAFNISHA</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="ZOUHAIR" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>ZOUHAIR</span></label></div></div><div class="bg-slate-50 p-4 rounded-xl border mt-2"><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Date</label><input type="date" id="formDate" required class="w-full px-3 py-2 border rounded-xl text-sm"></div><div id="frequenceContainer"><label class="block text-sm font-medium text-slate-700 mb-1">Récurrence</label><select id="formFrequence" class="w-full px-3 py-2 border rounded-xl text-sm"><option value="Ponctuel">Aucune</option><option value="Mensuel">Mensuelle</option><option value="Trimestriel">Trimestrielle</option><option value="Semestriel">Semestrielle</option><option value="Annuel">Annuelle</option></select></div></div></div></form></div><div class="px-6 py-4 border-t bg-slate-50 flex justify-end space-x-3"><button type="button" id="cancelModalBtn" class="px-4 py-2.5 text-sm bg-white border rounded-xl">Annuler</button><button type="submit" form="addInterventionForm" id="btnSubmit" class="px-4 py-2.5 text-sm text-white bg-brand-500 rounded-xl">Enregistrer</button></div></div></div>
+    <div id="addInterventionModal" class="fixed inset-0 bg-slate-900 bg-opacity-60 hidden items-center justify-center z-[70] px-4 backdrop-blur-sm transition-opacity"><div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh]"><div class="px-6 py-4 border-b flex justify-between items-center bg-slate-50"><h3 id="modalAddTitle" class="text-lg font-bold text-slate-800">Nouvelle Intervention</h3><button id="closeModalBtn" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark text-lg"></i></button></div><div class="p-6 overflow-y-auto custom-scroll"><form id="addInterventionForm" class="space-y-4"><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Client</label><select id="formClient" required class="w-full px-3 py-2 border rounded-xl text-sm"></select></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Machine</label><select id="formMachine" required class="w-full px-3 py-2 border rounded-xl text-sm"></select></div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Type</label><select id="formType" required class="w-full px-3 py-2 border rounded-xl text-sm"><option value="Préventif">Préventif</option><option value="Curatif">Curatif</option></select></div><div><label class="block text-sm font-medium text-slate-700 mb-1">N° d'Affaire <span class="text-xs text-slate-400">(Curatif/Install)</span></label><input type="text" id="formAffaire" placeholder="N° Sage ou vide = auto" class="w-full px-3 py-2 border rounded-xl text-sm"></div></div><div id="multiJoursRow" class="hidden bg-orange-50 border border-orange-200 p-3 rounded-xl space-y-2"><div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><div><label class="block text-xs font-bold text-orange-900 mb-1">Nature</label><select id="formSousType" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"><option value="Dépannage">Dépannage curatif</option><option value="Installation">Installation machine neuve</option></select></div><div id="formHeuresWrap"><label class="block text-xs font-bold text-orange-900 mb-1">Heures (présence)</label><input type="number" id="formHeures" min="0.5" max="24" step="0.5" value="8" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"></div></div><label class="flex items-center gap-2 text-sm font-medium text-orange-900 cursor-pointer pt-1"><input type="checkbox" id="formMultiJours" class="w-4 h-4 rounded border-slate-300"> Dossier multi-jours (suivi journalier & synchro présence)</label><input type="text" id="formPanne" placeholder="Motif / panne ou objet d'installation (facultatif)" class="w-full px-3 py-2 border rounded-xl text-sm bg-white"></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Technicien(s) Assigné(s)</label><div class="grid grid-cols-2 gap-2 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200"><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="NABIL" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>NABIL</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="MEHDI" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>MEHDI</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="BELKADI" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>BELKADI</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="ABDELOUAHED" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>ABDELOUAHED</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="O.LAFNICHA" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>O.LAFNICHA</span></label><label class="flex items-center space-x-2"><input type="checkbox" name="tech" value="ZOUHAIR" class="w-4 h-4 text-brand-500 rounded border-slate-300"> <span>ZOUHAIR</span></label></div></div><div class="bg-slate-50 p-4 rounded-xl border mt-2"><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-slate-700 mb-1">Date</label><input type="date" id="formDate" required class="w-full px-3 py-2 border rounded-xl text-sm"></div><div id="frequenceContainer"><label class="block text-sm font-medium text-slate-700 mb-1">Récurrence</label><select id="formFrequence" class="w-full px-3 py-2 border rounded-xl text-sm"><option value="Ponctuel">Aucune</option><option value="Mensuel">Mensuelle</option><option value="Trimestriel">Trimestrielle</option><option value="Semestriel">Semestrielle</option><option value="Annuel">Annuelle</option></select></div></div></div></form></div><div class="px-6 py-4 border-t bg-slate-50 flex justify-end space-x-3"><button type="button" id="cancelModalBtn" class="px-4 py-2.5 text-sm bg-white border rounded-xl">Annuler</button><button type="submit" form="addInterventionForm" id="btnSubmit" class="px-4 py-2.5 text-sm text-white bg-brand-500 rounded-xl">Enregistrer</button></div></div></div>
 
     <!-- Nav Mobile -->
     <nav class="md:hidden fixed bottom-0 left-0 w-full bg-white border-t border-slate-200 flex overflow-x-auto custom-scroll py-2 pb-safe z-30 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
-        <a href="#" data-view="dashboard" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-brand-800 w-20"><i class="fa-solid fa-chart-pie text-lg mb-1"></i><span class="text-[9px] font-medium">Bord</span></a>
-        <a href="#" data-view="planning" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-calendar-days text-lg mb-1"></i><span class="text-[9px] font-medium">Global</span></a>
+        <a href="#" data-view="dashboard" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-brand-800 w-20"><i class="fa-solid fa-chart-pie text-lg mb-1"></i><span class="text-[9px] font-medium">Accueil</span></a>
+        <a href="#" data-view="planning" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-calendar-days text-lg mb-1"></i><span class="text-[9px] font-medium">Planning</span></a>
         <a href="#" data-view="preventif" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-calendar-check text-lg mb-1"></i><span class="text-[9px] font-medium">Préventif</span><span data-badge="preventif" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
         <a href="#" data-view="curatif" class="nav-link relative flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-triangle-exclamation text-lg mb-1"></i><span class="text-[9px] font-medium">Curatif</span><span data-badge="curatif" class="hidden absolute top-0 right-3 bg-red-500 text-white text-[9px] font-bold px-1.5 rounded-full"></span></a>
         <a href="#" data-view="parc" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-industry text-lg mb-1"></i><span class="text-[9px] font-medium">Parc</span></a>
@@ -423,12 +442,12 @@
         <a href="#" data-view="pointage" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-user-clock text-lg mb-1"></i><span class="text-[9px] font-medium">Présence</span></a>
         <a href="#" data-view="fiches" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-clipboard-list text-lg mb-1"></i><span class="text-[9px] font-medium">Fiches</span></a>
         <a href="#" data-view="historique" class="nav-link flex-shrink-0 flex flex-col items-center justify-center text-slate-400 w-20"><i class="fa-solid fa-box-archive text-lg mb-1"></i><span class="text-[9px] font-medium">Archives</span></a>
-    </nav>
+    <button type="button" data-p="modules"><i class="fa-solid fa-grip"></i>Modules</button></nav>
 
     <!-- ================= DOCUMENT PDF A IMPRIMER ================= -->
     <div class="print-only">
         <div class="header-box"><div class="header-a2cim-top">A2CIM</div><div class="header-title">Fiche Intervention SAV</div><div class="header-a2cim-bot">A2CIM</div></div>
-        <div class="info-line"><span>NOM TECHNICIEN <span id="p_nom_tech" style="margin-left:50px; font-weight:bold;"></span></span><span>Date de tirage <span id="p_date_tirage"></span> à <span id="p_heure_tirage"></span></span><span id="p_page">Page : 1</span></div>
+        <div class="info-line"><span>NOM TECHNICIEN <span id="p_nom_tech" style="margin-left:50px; font-weight:bold;"></span></span><span>Date de tirage <span id="p_date_tirage"></span> <span id="p_heure_tirage"></span></span><span id="p_page">Page : 1</span></div>
         <div class="top-tables">
             <table class="table-left"><tr class="bg-grey"><th>N° FISAV</th><th>Référence</th><th>Date</th></tr><tr><td id="p_fisav"></td><td id="p_ref"></td><td id="p_date"></td></tr></table>
             <table class="table-right"><tr><th class="bg-grey">CLIENT</th><td id="p_client" style="font-weight:bold; font-size:14px;"></td></tr><tr><th class="bg-grey">Machine(s)</th><td id="p_machine" style="font-weight:bold;"></td></tr></table>
@@ -453,6 +472,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <script type="module" src="app.js?v=66"></script>
+    <dialog id="p68"></dialog><script type="module" src="app.js?v=68.3.3"></script>
 </body>
 </html>

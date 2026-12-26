@@ -72,8 +72,12 @@ export const authReady = new Promise((resolve) => {
   const showLock = () => { lock.classList.remove("hidden"); lock.classList.add("flex"); };
   const hideLock = () => { lock.classList.add("hidden"); lock.classList.remove("flex"); };
 
+  let activeUid="";
   onAuthStateChanged(auth, (user) => {
-    if (user) { hideLock(); resolve(user); } else { showLock(); }
+    if (user) {
+      if(activeUid && activeUid!==user.uid){ location.reload();return; }
+      activeUid=user.uid;hideLock();resolve(user);
+    } else {showLock();if(activeUid)location.reload();}
   });
 
   form.addEventListener("submit", async (e) => {
@@ -88,7 +92,7 @@ export const authReady = new Promise((resolve) => {
       await signInWithEmailAndPassword(auth, emailEl.value.trim(), passEl.value);
       try {
         localStorage.setItem("gmao_remember", remember ? "1" : "0");
-        localStorage.setItem("gmao_last_email", emailEl.value.trim());
+        if(remember)localStorage.setItem("gmao_last_email",emailEl.value.trim());else localStorage.removeItem("gmao_last_email");
       } catch (_) { /* ignoré */ }
       passEl.value = "";
     } catch (err) {
