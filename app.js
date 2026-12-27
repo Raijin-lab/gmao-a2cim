@@ -517,7 +517,9 @@ function initCalendar() {
   fullCalendarInstance = new FullCalendar.Calendar(el, {
     initialView: mobile ? "listMonth" : "dayGridMonth", locale: "fr", weekNumbers: true, weekText: "S",
     editable:isAdmin, eventDurationEditable:false, eventDrop:info=>pro68?.move(info),dayMaxEvents: 2, moreLinkClick: "listDay",
-    headerToolbar: { left: "prev,next today", center: "title", right: mobile ? "" : "dayGridMonth,listDay" },
+    headerToolbar: mobile
+      ? { left: "title", center: "prev today next", right: "" }
+      : { left: "prev,next today", center: "title", right: "dayGridMonth,listDay" },
     buttonText: { today: "Aujourd'hui", month: "Mois", list: "Jour" }, height: "100%", events: [],
     eventClick: (info) => (isClient ? pro68?.readOnly(info.event.id) : info.event.extendedProps && info.event.extendedProps.multiJours ? openDossier(info.event.id) : ouvrirActionModal(info.event)),
     dateClick: (info) => fullCalendarInstance.changeView("listDay", info.dateStr)
@@ -3905,6 +3907,14 @@ function initialiser68(){
  shellSAV();
 
  let firstSnapshot=true,known=new Set(),lastDate=day(0);
+ function selectTeam(name){
+  planning=name;
+  updateCalendarEvents();
+  refresh();
+ }
+ $("legende68").addEventListener("change",e=>{
+  if(e.target.id==="teamMobile")selectTeam(e.target.value);
+ });
  function refresh(snapshot){
   if(snapshot){
    lastState=snapshot.metadata;waiting=!!lastState?.hasPendingWrites;
@@ -3924,7 +3934,10 @@ function initialiser68(){
   const focus=cur||(userRole==='tech'&&selection().find(x=>x.date===today&&classement68(x,today)!==3))||selection().find(warning)||selection().find(x=>x.date>=today&&classement68(x,today)===0);
   $("dashSub").textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   panelSAV(list,week,counts,max,delta,focus,cur,today);
-  $("legende68").innerHTML=isClient?'':'<div class="a-team">'+call('team','Tous')+TECHS.map((n,i)=>call("team",'<i style="background:'+palette[i%8]+'"></i>'+esc(n),n,planning===n?'a-selected':'')).join('')+'</div>';
+  $("legende68").innerHTML=isClient?'':
+   '<select id="teamMobile" aria-label="Filtrer par technicien"><option value="">Tous les techniciens</option>'+
+   TECHS.map(n=>'<option value="'+esc(n)+'"'+(planning===n?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select>'+
+   '<div class="a-team">'+call('team','Tous')+TECHS.map((n,i)=>call("team",'<i style="background:'+palette[i%8]+'"></i>'+esc(n),n,planning===n?'a-selected':'')).join('')+'</div>';
   tick();
  }
  const timer=x=>'<strong data-time68="'+esc(x.id)+'"></strong>';
@@ -4099,7 +4112,7 @@ function initialiser68(){
      ui.close();toast("Échéance traitée. Consultez le planning.","success");break
    }
    case "work":drawer(n,listed(dataset().filter(x=>classement68(x,day(0))!==3&&parseTechList(x.technicien).includes(n))));break;
-   case "team":planning=n;updateCalendarEvents();refresh();break;
+   case "team":selectTeam(n);break;
    case "modules":drawer("Tous les modules",'<div class="a-choices">'+[...document.querySelectorAll('aside .nav-link')].filter(link=>!isClient||CLIENT_VIEWS.includes(link.dataset.view)).map(l=>call("nav",esc(l.querySelector('span')?.textContent||l.textContent),l.dataset.view)).join('')+call('account','Mon profil')+'</div>');break;
    case "nav":ui.close();showView(n);break;
    case "stat":drawer(arts[n],listed(dataset().filter(t=>classement68(t,day(0))===Number(n))));break;

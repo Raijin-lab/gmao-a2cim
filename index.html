@@ -30,6 +30,15 @@
         @font-face{font-family:Allura;font-weight:400;src:url(allura.woff2) format("woff2")}
         .fc { --fc-button-bg-color: #d41d32; --fc-button-border-color: #d41d32; --fc-button-hover-bg-color: #be172b; --fc-button-hover-border-color: #be172b; --fc-button-active-bg-color: #ac1729; }
         .fc-toolbar-title { font-size: 1.25rem !important; font-weight: 700 !important; color: #1e293b; }
+        #teamMobile { display: none; }
+        @media (max-width: 767px) {
+            #legende68 .a-team { display: none; }
+            #teamMobile { display: block; width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 12px; background: inherit; }
+            #calendar .fc-header-toolbar { flex-direction: column; gap: 8px; margin: 10px 0; }
+            #calendar .fc-toolbar-chunk:empty { display: none; }
+            #calendar .fc-toolbar-chunk { display: flex; justify-content: center; align-items: center; text-align: center; }
+            #calendar .fc-button { min-width: 44px; min-height: 44px; touch-action: manipulation; }
+        }
         .fc-event { cursor: pointer; border: none !important; padding: 4px; border-radius: 4px; font-weight: 500; font-size: 0.75rem; margin-bottom: 2px !important; }
         .fc-daygrid-day-frame { cursor: pointer; transition: background-color 0.2s; }
         .fc-daygrid-day-frame:hover { background-color: #f8fafc; }
@@ -440,6 +449,6 @@
 
     <div id="print-report" class="print-report"></div>
 
-    <dialog id="p68"></dialog><script type="module" src="app.js?v=68.3.4"></script>
+    <dialog id="p68"></dialog><script type="module" src="app.js?v=68.3.5"></script>
 </body>
 </html>
